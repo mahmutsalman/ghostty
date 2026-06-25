@@ -204,6 +204,11 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
         clipView.needsLayout = true
         accessoryView.needsLayout = true
 
+        // Custom fork (Slice 1): the tab bar was (re)built, so (re)apply the whole-tab color fill.
+        DispatchQueue.main.async { [weak self] in
+            self?.updateTabColors()
+        }
+
         // Setup an observer for the NSTabBar frame. When system appearance changes or
         // other events occur, the tab bar can resize and clear our constraints. When this
         // happens, we need to remove our custom constraints and re-apply them once the
@@ -222,6 +227,8 @@ class TitlebarTabsTahoeTerminalWindow: TransparentTitlebarTerminalWindow, NSTool
             // Wait a tick to let the new tab bars appear and then set them up.
             DispatchQueue.main.async {
                 self.setupTabBar()
+                // Custom fork (Slice 1): re-apply tab colors after the bar resizes/rebuilds.
+                self.updateTabColors()
             }
         }
     }

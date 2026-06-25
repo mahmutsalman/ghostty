@@ -65,6 +65,12 @@ class TerminalWindow: NSWindow {
             guard tabColor != oldValue else { return }
             tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
             invalidateRestorableState()
+
+            // Custom fork (Slice 1): repaint the whole-tab color fill. Run on the next tick so the
+            // native tab bar hierarchy is settled before we walk it.
+            DispatchQueue.main.async { [weak self] in
+                self?.updateTabColorsAcrossGroup()
+            }
         }
     }
 
@@ -219,6 +225,12 @@ class TerminalWindow: NSWindow {
             tabBarDidDisappear()
         }
         viewModel.isMainWindow = true
+
+        // Custom fork (Slice 1): the bar-hosting window changed, so re-apply tab colors. Next tick
+        // so AppKit has finished moving/rebuilding the NSTabBar onto this window.
+        DispatchQueue.main.async { [weak self] in
+            self?.updateTabColors()
+        }
     }
 
     override func resignMain() {

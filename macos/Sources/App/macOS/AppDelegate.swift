@@ -220,6 +220,11 @@ class AppDelegate: NSObject,
         // Initial config loading
         ghosttyConfigDidChange(config: ghostty.config)
 
+        // Custom fork: watch the ProjectTwitch `!color` bridge file and recolor the active tab
+        // live when a Twitch viewer fires the command (same file-bridge pattern as the ProjectCycle
+        // VS Code extension and ThinkCanvas).
+        StreamColorBridge.shared.start()
+
         // Start our update checker.
         updateController.startUpdater()
 

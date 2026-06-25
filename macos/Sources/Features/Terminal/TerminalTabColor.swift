@@ -73,6 +73,34 @@ enum TerminalTabColor: Int, CaseIterable, Codable {
         return NSColor(hex: hex)
     }
 
+    /// Map an arbitrary hex (e.g. from the ProjectTwitch `!color` bridge) to a palette color:
+    /// an exact palette match when possible, otherwise the nearest color by RGB distance.
+    static func closest(toHex hex: String) -> TerminalTabColor {
+        let normalized = (hex.hasPrefix("#") ? hex : "#" + hex).lowercased()
+
+        // Exact palette match.
+        for c in allCases where c != .none {
+            if c.hex?.lowercased() == normalized { return c }
+        }
+
+        // Nearest by squared RGB distance in sRGB.
+        guard let target = NSColor(hex: hex)?.usingColorSpace(.sRGB) else { return .none }
+        var best: TerminalTabColor = .none
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for c in allCases where c != .none {
+            guard let candidate = c.displayColor?.usingColorSpace(.sRGB) else { continue }
+            let dr = candidate.redComponent - target.redComponent
+            let dg = candidate.greenComponent - target.greenComponent
+            let db = candidate.blueComponent - target.blueComponent
+            let distance = dr * dr + dg * dg + db * db
+            if distance < bestDistance {
+                bestDistance = distance
+                best = c
+            }
+        }
+        return best
+    }
+
     func swatchImage(selected: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         return NSImage(size: size, flipped: false) { rect in

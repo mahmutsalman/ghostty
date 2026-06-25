@@ -625,10 +625,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         window.surfaceIsZoomed = surfaceTree.zoomed != nil
 
         // Set the font for the window and tab titles.
+        //
+        // Custom fork (Slice 2): enlarge the tab/title font for legibility. Upstream uses
+        // NSFont.systemFontSize (and `nil` — i.e. the OS default — when no custom family is set,
+        // which we can't size). We always set an explicit, larger font so tabs are bigger in every
+        // case. Tweak `customTitlebarFontSize` to taste.
+        let customTitlebarFontSize = NSFont.systemFontSize + 3
         if let titleFontName = surfaceConfig.windowTitleFontFamily {
-            window.titlebarFont = NSFont(name: titleFontName, size: NSFont.systemFontSize)
+            window.titlebarFont = NSFont(name: titleFontName, size: customTitlebarFontSize)
         } else {
-            window.titlebarFont = nil
+            window.titlebarFont = NSFont.titleBarFont(ofSize: customTitlebarFontSize)
         }
 
         // Call this last in case it uses any of the properties above.

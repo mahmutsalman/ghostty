@@ -66,10 +66,11 @@ class TerminalWindow: NSWindow {
             tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
             invalidateRestorableState()
 
-            // Custom fork (Slice 1): repaint the whole-tab color fill. Run on the next tick so the
-            // native tab bar hierarchy is settled before we walk it.
+            // Custom fork (Slice 1 + 3): repaint the whole-tab color fill and the terminal-area
+            // tint. Run on the next tick so the native tab bar hierarchy is settled before we walk it.
             DispatchQueue.main.async { [weak self] in
                 self?.updateTabColorsAcrossGroup()
+                self?.updateSurfaceTint()
             }
         }
     }
@@ -226,10 +227,12 @@ class TerminalWindow: NSWindow {
         }
         viewModel.isMainWindow = true
 
-        // Custom fork (Slice 1): the bar-hosting window changed, so re-apply tab colors. Next tick
-        // so AppKit has finished moving/rebuilding the NSTabBar onto this window.
+        // Custom fork (Slice 1 + 3): the bar-hosting window changed, so re-apply tab colors and
+        // re-assert the terminal tint on top. Next tick so AppKit has finished moving/rebuilding
+        // the NSTabBar onto this window.
         DispatchQueue.main.async { [weak self] in
             self?.updateTabColors()
+            self?.updateSurfaceTint()
         }
     }
 

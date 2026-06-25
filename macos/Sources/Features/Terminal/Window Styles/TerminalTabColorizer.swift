@@ -156,3 +156,68 @@ extension TerminalWindow {
         (host ?? self).updateTabColors()
     }
 }
+
+// MARK: - Per-terminal background tint (Slice 3)
+
+/// A click-through low-alpha wash placed over a window's terminal area so the terminal itself carries
+/// its project color, not just the tab. Kept subtle so terminal text stays readable.
+final class SurfaceTintOverlayView: NSView {
+    static let identifier = NSUserInterfaceItemIdentifier("com.ghostty.custom.surfaceTint")
+
+    /// Alpha of the wash over the terminal. Low so text contrast is preserved.
+    private static let tintAlpha: CGFloat = 0.10
+
+    var tintColor: NSColor? {
+        didSet {
+            guard tintColor != oldValue else { return }
+            apply()
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = Self.identifier
+        wantsLayer = true
+        autoresizingMask = [.width, .height]
+        apply()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Pass mouse events through to the terminal so selection/clicks still work.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func apply() {
+        if let tintColor {
+            layer?.backgroundColor = tintColor.withAlphaComponent(Self.tintAlpha).cgColor
+            isHidden = false
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            isHidden = true
+        }
+    }
+}
+
+extension TerminalWindow {
+    /// Add/update/remove the terminal-area color wash for this window based on its `tabColor`.
+    /// Idempotent: reuses a single overlay pinned on top of the content view.
+    func updateSurfaceTint() {
+        guard let contentView = self.contentView else { return }
+        let color = tabColor.displayColor
+
+        let existing = contentView.subviews.first { $0 is SurfaceTintOverlayView } as? SurfaceTintOverlayView
+        if let existing {
+            existing.frame = contentView.bounds
+            existing.tintColor = color
+            // Keep it on top so SwiftUI re-layouts don't bury it.
+            existing.removeFromSuperview()
+            contentView.addSubview(existing)
+            return
+        }
+
+        guard color != nil else { return }
+        let overlay = SurfaceTintOverlayView(frame: contentView.bounds)
+        overlay.tintColor = color
+        contentView.addSubview(overlay) // last = on top; hitTest passes clicks through
+    }
+}

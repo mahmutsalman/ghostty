@@ -1,70 +1,76 @@
 import AppKit
 import SwiftUI
 
+/// Custom fork (Slice 4): the tab color palette is the ProjectsCycle extension's 18-color palette
+/// (6 families × 3), so a project's color is consistent between ProjectsCycle (VS Code) and Ghostty.
+/// `none` clears the color. Int-backed + Codable so the choice persists in restorable state.
 enum TerminalTabColor: Int, CaseIterable, Codable {
-    case none
-    case blue
-    case purple
-    case pink
-    case red
-    case orange
-    case yellow
-    case green
-    case teal
-    case graphite
+    case none = 0
+    // Solar
+    case crimson, ember, amber
+    // Citrus
+    case citron, limeVolt, toxicLime
+    // Verdant
+    case emerald, auroraGreen, aqua
+    // Neon
+    case electricBlue, skySpark, azure
+    // Cobalt
+    case cobalt, indigo, violet
+    // Plasma
+    case magenta, plasmaMagenta, hotPink
 
     var localizedName: String {
         switch self {
-        case .none:
-            return "None"
-        case .blue:
-            return "Blue"
-        case .purple:
-            return "Purple"
-        case .pink:
-            return "Pink"
-        case .red:
-            return "Red"
-        case .orange:
-            return "Orange"
-        case .yellow:
-            return "Yellow"
-        case .green:
-            return "Green"
-        case .teal:
-            return "Teal"
-        case .graphite:
-            return "Graphite"
+        case .none:          return "None"
+        case .crimson:       return "Crimson"
+        case .ember:         return "Ember"
+        case .amber:         return "Amber"
+        case .citron:        return "Citron"
+        case .limeVolt:      return "Lime Volt"
+        case .toxicLime:     return "Toxic Lime"
+        case .emerald:       return "Emerald"
+        case .auroraGreen:   return "Aurora Green"
+        case .aqua:          return "Aqua"
+        case .electricBlue:  return "Electric Blue"
+        case .skySpark:      return "Sky Spark"
+        case .azure:         return "Azure"
+        case .cobalt:        return "Cobalt"
+        case .indigo:        return "Indigo"
+        case .violet:        return "Violet"
+        case .magenta:       return "Magenta"
+        case .plasmaMagenta: return "Plasma Magenta"
+        case .hotPink:       return "Hot Pink"
+        }
+    }
+
+    /// The exact ProjectsCycle hex for this color (`nil` for `.none`).
+    var hex: String? {
+        switch self {
+        case .none:          return nil
+        case .crimson:       return "#ff1f1f"
+        case .ember:         return "#ff8c1a"
+        case .amber:         return "#ffc61a"
+        case .citron:        return "#f2f91f"
+        case .limeVolt:      return "#aaff00"
+        case .toxicLime:     return "#37f910"
+        case .emerald:       return "#00ff80"
+        case .auroraGreen:   return "#00e676"
+        case .aqua:          return "#00f5f5"
+        case .electricBlue:  return "#00b4ff"
+        case .skySpark:      return "#38c8ff"
+        case .azure:         return "#1fa2ff"
+        case .cobalt:        return "#3d6eff"
+        case .indigo:        return "#2916f3"
+        case .violet:        return "#9447ff"
+        case .magenta:       return "#ff33ff"
+        case .plasmaMagenta: return "#e040fb"
+        case .hotPink:       return "#ff2d78"
         }
     }
 
     var displayColor: NSColor? {
-        switch self {
-        case .none:
-            return nil
-        case .blue:
-            return .systemBlue
-        case .purple:
-            return .systemPurple
-        case .pink:
-            return .systemPink
-        case .red:
-            return .systemRed
-        case .orange:
-            return .systemOrange
-        case .yellow:
-            return .systemYellow
-        case .green:
-            return .systemGreen
-        case .teal:
-            if #available(macOS 13.0, *) {
-                return .systemMint
-            } else {
-                return .systemTeal
-            }
-        case .graphite:
-            return .systemGray
-        }
+        guard let hex else { return nil }
+        return NSColor(hex: hex)
     }
 
     func swatchImage(selected: Bool) -> NSImage {
@@ -144,8 +150,10 @@ struct TabColorMenuView: View {
     }
 
     static let paletteRows: [[TerminalTabColor]] = [
-        [.none, .blue, .purple, .pink, .red],
-        [.orange, .yellow, .green, .teal, .graphite],
+        [.none, .crimson, .ember, .amber, .citron, .limeVolt],
+        [.toxicLime, .emerald, .auroraGreen, .aqua, .electricBlue, .skySpark],
+        [.azure, .cobalt, .indigo, .violet, .magenta, .plasmaMagenta],
+        [.hotPink],
     ]
 
     /// Leading padding to align with the menu's icon gutter.

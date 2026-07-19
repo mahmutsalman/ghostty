@@ -25,7 +25,7 @@ struct ProjectOverviewView: View {
                         ForEach(viewModel.cards) { card in
                             ProjectCardView(
                                 card: card,
-                                noteText: viewModel.noteText(for: card),
+                                note: viewModel.noteBinding(for: card),
                                 onActivate: { viewModel.jump(to: card) })
                         }
                     }

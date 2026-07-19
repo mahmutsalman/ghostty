@@ -7,7 +7,7 @@ import SwiftUI
 /// activation targets are the header region and the chevron only; the note area belongs to the note.
 struct ProjectCardView: View {
     let card: ProjectCard
-    let noteText: String
+    @Binding var note: String
     let onActivate: () -> Void
 
     private var accent: Color {
@@ -25,7 +25,7 @@ struct ProjectCardView: View {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 Divider()
-                note
+                noteEditor
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,23 +82,26 @@ struct ProjectCardView: View {
     }
 
     @ViewBuilder
-    private var note: some View {
+    private var noteEditor: some View {
         if card.hasWorkingDirectory {
-            if noteText.isEmpty {
-                Text("No note yet")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                ScrollView {
-                    Text(noteText)
+            ZStack(alignment: .topLeading) {
+                // TextEditor has no placeholder, so fake one behind it. Hidden as soon as there's
+                // text, and non-interactive so it never eats a click meant for the editor.
+                if note.isEmpty {
+                    Text("What were you doing here?")
                         .font(.system(size: 13))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
                 }
-                .frame(maxHeight: .infinity)
+
+                TextEditor(text: $note)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .frame(maxHeight: .infinity)
         } else {
             // Honest degradation: pwd comes from OSC 7, so a raw ssh session or
             // `shell-integration = none` has nowhere to anchor a note.

@@ -35,6 +35,15 @@ struct ProjectCard: Identifiable {
 final class ProjectOverviewViewModel: ObservableObject {
     @Published private(set) var cards: [ProjectCard] = []
 
+    /// Live note text, keyed the same way the store keys it.
+    ///
+    /// The editors bind here rather than straight through to `ProjectNoteStore` because the store is
+    /// not observable: SwiftUI needs a published value to re-render from as you type. The store is
+    /// written through on every edit and is still the source of truth across sessions.
+    ///
+    /// Two tabs open on the same project share a key, so editing one card updates the other live.
+    @Published var noteTexts: [String: String] = [:]
+
     private let store = ProjectNoteStore.shared
 
     /// Rebuild the card list from the app's current terminals. Called every time the overview opens.
@@ -65,6 +74,13 @@ final class ProjectOverviewViewModel: ObservableObject {
                 splitCount: max(surfaces.count, 1),
                 window: window)
         }
+
+        // Reload note text from the store for everything now on screen. Rebuilt from scratch so a
+        // note edited elsewhere (or in another Ghostty instance) shows its current value.
+        noteTexts = cards.reduce(into: [:]) { result, card in
+            guard let key = card.noteKey else { return }
+            result[key] = store.note(for: key).text
+        }
     }
 
     /// Terminal windows in a stable, human-meaningful order: grouped by window, and within a window
@@ -86,9 +102,18 @@ final class ProjectOverviewViewModel: ObservableObject {
 
     // MARK: - Notes
 
-    func noteText(for card: ProjectCard) -> String {
-        guard let key = card.noteKey else { return "" }
-        return store.note(for: key).text
+    /// A binding for a card's note editor. Writes through to the store, which debounces the actual
+    /// disk write. Cards with no working directory get a constant empty binding — there is nowhere
+    /// to persist their note, and the card renders an explanation instead of an editor.
+    func noteBinding(for card: ProjectCard) -> Binding<String> {
+        guard let key = card.noteKey else { return .constant("") }
+        return Binding(
+            get: { [weak self] in self?.noteTexts[key] ?? "" },
+            set: { [weak self] text in
+                guard let self else { return }
+                self.noteTexts[key] = text
+                self.store.setNoteText(text, for: key)
+            })
     }
 
     // MARK: - Activation

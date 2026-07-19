@@ -6,7 +6,9 @@ import AppKit
 struct TerminalRestorableTests {
     @Test
     func areYouForgettingToAddMigrationTests() {
-        #expect(TerminalRestorableState.version == 7)
+        // Custom fork: 8 adds projectNoteID (Project Overview). Migration coverage for it lives in
+        // restoreTerminal57, which asserts the field decodes as nil from v5 and v7 fixtures.
+        #expect(TerminalRestorableState.version == 8)
         #expect(TerminalRestorableState.minimumVersion == 5)
 
         #expect(QuickTerminalRestorableState.version == 1)
@@ -58,6 +60,8 @@ struct TerminalRestorableTests {
         #expect(v5.effectiveFullscreenMode == nil)
         #expect(v5.tabColor == nil)
         #expect(v5.titleOverride == nil)
+        // Custom fork: state saved before the Project Overview existed restores with no note id.
+        #expect(v5.projectNoteID == nil)
         #expect(v5.surfaceTree.contains(where: { $0.id.uuidString == "926F3F2A-824C-40C9-87CA-2CDCA4E11049" }))
         #expect(v5.surfaceTree.contains(where: { $0.id.uuidString == "AC5E829B-85FD-4C69-B196-2EE469C72A90" }))
 
@@ -66,7 +70,7 @@ struct TerminalRestorableTests {
 //            focusedSurface: "v7",
 //            surfaceTree: tree.0,
 //            effectiveFullscreenMode: .native,
-//            tabColor: .green,
+//            tabColor: .emerald,
 //            titleOverride: "1.3.0"
 //        )
 //        let data = try archive(CodableBridge(state), className: "CodableBridge<Terminal>")
@@ -79,8 +83,9 @@ struct TerminalRestorableTests {
             .value.internalState
         #expect(v7.focusedSurface == "v7")
         #expect(v7.effectiveFullscreenMode == .native)
-        #expect(v7.tabColor == .green)
+        #expect(v7.tabColor == .emerald)
         #expect(v7.titleOverride == "1.3.0")
+        #expect(v7.projectNoteID == nil)
         #expect(v7.surfaceTree.contains(where: { $0.id.uuidString == "5D580A7A-81EA-47C6-BB9A-AD4B1783E478" }))
         #expect(v7.surfaceTree.contains(where: { $0.id.uuidString == "96EA1189-7482-41BC-A6CD-26E5190E4BFA" }))
 
@@ -90,7 +95,7 @@ struct TerminalRestorableTests {
 //                focusedSurface: "v7 generic",
 //                surfaceTree: tree.0,
 //                effectiveFullscreenMode: .native,
-//                tabColor: .green,
+//                tabColor: .emerald,
 //                titleOverride: "tip"
 //            )
 //        )
@@ -104,8 +109,9 @@ struct TerminalRestorableTests {
             .value.internalState
         #expect(v7Generic.focusedSurface == "v7 generic")
         #expect(v7Generic.effectiveFullscreenMode == .native)
-        #expect(v7Generic.tabColor == .green)
+        #expect(v7Generic.tabColor == .emerald)
         #expect(v7Generic.titleOverride == "tip")
+        #expect(v7Generic.projectNoteID == nil)
         #expect(v7Generic.surfaceTree.contains(where: { $0.id.uuidString == "953CE952-D91D-4D36-AC72-9D0F1F6BCE73" }))
         #expect(v7Generic.surfaceTree.contains(where: { $0.id.uuidString == "D3223569-2E01-4BC5-9DB2-DBFC3AFF46D1" }))
     }

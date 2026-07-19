@@ -32,7 +32,8 @@ struct ProjectCardView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minHeight: 300, alignment: .top)
+        // maxWidth pins the card to its grid column so it can never push the column wider.
+        .frame(maxWidth: .infinity, minHeight: 300, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 14)
                 .fill(accent.opacity(0.07)))
@@ -85,38 +86,29 @@ struct ProjectCardView: View {
         .onTapGesture(perform: onActivate)
     }
 
-    @ViewBuilder
+    /// Every tab gets an editor: the note is keyed to the tab, so it no longer depends on the shell
+    /// having reported a working directory.
     private var noteEditor: some View {
-        if card.hasWorkingDirectory {
-            ZStack(alignment: .topLeading) {
-                // TextEditor has no placeholder, so fake one behind it. Hidden as soon as there's
-                // text, and non-interactive so it never eats a click meant for the editor.
-                if note.isEmpty {
-                    Text("What were you doing here?")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 8)
-                        .padding(.leading, 5)
-                        .allowsHitTesting(false)
-                }
-
-                TextEditor(text: $note)
+        ZStack(alignment: .topLeading) {
+            // TextEditor has no placeholder, so fake one behind it. Hidden as soon as there's text,
+            // and non-interactive so it never eats a click meant for the editor.
+            if note.isEmpty {
+                Text("What were you doing here?")
                     .font(.system(size: 13))
-                    .scrollContentBackground(.hidden)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    // ⌘Return-to-jump while editing is handled in ProjectOverviewWindow.keyDown:
-                    // SwiftUI's onKeyPress is macOS 14+ and this app deploys to 13.0.
-                    .focused(focus, equals: card.id)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 8)
+                    .padding(.leading, 5)
+                    .allowsHitTesting(false)
             }
-            .frame(maxHeight: .infinity)
-        } else {
-            // Honest degradation: pwd comes from OSC 7, so a raw ssh session or
-            // `shell-integration = none` has nowhere to anchor a note.
-            Label("No working directory reported — notes need shell integration",
-                  systemImage: "info.circle")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+
+            TextEditor(text: $note)
+                .font(.system(size: 13))
+                .scrollContentBackground(.hidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // ⌘Return-to-jump while editing is handled in ProjectOverviewWindow.keyDown:
+                // SwiftUI's onKeyPress is macOS 14+ and this app deploys to 13.0.
+                .focused(focus, equals: card.id)
         }
+        .frame(maxHeight: .infinity)
     }
 }

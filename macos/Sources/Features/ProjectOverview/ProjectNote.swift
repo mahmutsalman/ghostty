@@ -2,19 +2,26 @@ import Foundation
 
 /// Custom fork (Slice 6): the persisted model behind the Project Overview.
 ///
-/// A note answers "what was I doing here?" for a *project*, not for a tab. Tabs are opened, closed
-/// and reopened constantly; the project outlives all of that. So notes are keyed by the terminal's
-/// working directory (resolved to its enclosing git repository — see `ProjectNoteStore.key(forPwd:)`)
-/// and stored in `~/Library/Application Support/Ghostty/projects.json`, alongside the
-/// `stream-color.json` bridge file.
+/// A note belongs to a **tab**, keyed by `TerminalWindow.projectNoteID`.
+///
+/// Keying by working directory was tried first and is wrong for how these terminals are used: a tab
+/// is opened, `claude` is started in it from `~`, and the project is named in conversation. The
+/// shell never leaves the home directory, so every tab reports the same cwd — one shared note across
+/// every project, which is exactly the bug it looked like.
+///
+/// The id is generated per tab and carried through window restoration, so notes survive a quit.
+/// Stored in `~/Library/Application Support/Ghostty/projects.json`, alongside `stream-color.json`.
 struct ProjectNoteDocument: Codable {
     /// Bumped only when a change would break an older build's ability to read the file. Adding a
     /// new *optional* field or populating `ProjectNote.attachments` does not require a bump.
-    static let currentVersion = 1
+    ///
+    /// v2 changed what a key *means* (working directory path -> per-tab id), so v1 entries are
+    /// dropped on load rather than shown against the wrong tabs.
+    static let currentVersion = 2
 
     var schemaVersion: Int = ProjectNoteDocument.currentVersion
 
-    /// Keyed by canonicalized project path (see `ProjectNoteStore.key(forPwd:)`).
+    /// Keyed by `TerminalWindow.projectNoteID.uuidString`.
     var notes: [String: ProjectNote] = [:]
 }
 

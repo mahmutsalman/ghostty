@@ -40,8 +40,14 @@ final class ProjectOverviewController: NSWindowController, NSWindowDelegate {
         self.viewModel = viewModel
 
         window.delegate = self
-        window.contentView = NSHostingView(
+
+        let hostingView = NSHostingView(
             rootView: ProjectOverviewView().environmentObject(viewModel))
+        // Without this the hosting view keeps its initial width when the window is resized smaller,
+        // and the grid lays out wider than the window -- clipping the right-hand column.
+        hostingView.autoresizingMask = [.width, .height]
+        window.contentView = hostingView
+
         window.center()
     }
 

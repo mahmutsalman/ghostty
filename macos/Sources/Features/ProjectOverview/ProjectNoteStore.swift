@@ -40,70 +40,8 @@ final class ProjectNoteStore {
     /// decode when nothing has changed.
     private var lastReadModificationDate: Date?
 
-    /// Memoized `pwd` → project key. The `.git` walk is cheap but it runs for every card on every
-    /// open, and a terminal's pwd rarely changes.
-    private var keyCache = [String: String]()
-
     private init() {
         reloadIfChangedOnDisk(force: true)
-    }
-
-    // MARK: - Keys
-
-    /// Resolve a terminal's working directory to the key its note is stored under.
-    ///
-    /// A tab is rarely sitting at a project's root — you're in `app/models`, `src/`, `docs/`. Keying
-    /// on the literal cwd would scatter one project's notes across a dozen entries and none of them
-    /// would be the one you wrote. So we walk up to the nearest ancestor containing a `.git` entry
-    /// and use that: one project, one note, wherever in the tree the tab happens to be.
-    ///
-    /// Directories outside any git repository fall back to their own canonicalized path.
-    ///
-    /// Returns `nil` when there is no usable working directory. An empty `pwd` is not an oversight:
-    /// a program can report an empty OSC 7 to say "I explicitly do not know my cwd", and Ghostty
-    /// propagates that as `""`. We treat that identically to `nil` and persist nothing, rather than
-    /// inventing a junk key.
-    static func key(forPwd pwd: String?) -> String? {
-        guard let pwd, !pwd.isEmpty else { return nil }
-        return shared.resolveKey(forPwd: pwd)
-    }
-
-    private func resolveKey(forPwd pwd: String) -> String? {
-        if let cached = keyCache[pwd] { return cached }
-
-        let canonical = URL(fileURLWithPath: pwd)
-            .resolvingSymlinksInPath()
-            .standardizedFileURL
-
-        // Guard against a pwd that no longer exists (the directory was deleted out from under the
-        // shell). Persisting a note for it is harmless but pointless.
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: canonical.path, isDirectory: &isDirectory),
-              isDirectory.boolValue
-        else { return nil }
-
-        let resolved = Self.gitRoot(startingAt: canonical) ?? canonical
-        keyCache[pwd] = resolved.path
-        return resolved.path
-    }
-
-    /// Walk up from `directory` looking for a `.git` entry. Pure filesystem, no subprocess.
-    ///
-    /// `.git` is checked with `fileExists` rather than `isDirectory` on purpose: in a git worktree or
-    /// a submodule, `.git` is a *file* containing a `gitdir:` pointer, and those are still project
-    /// roots as far as the user is concerned.
-    private static func gitRoot(startingAt directory: URL) -> URL? {
-        var current = directory
-        // Bounded so a pathological path can't spin: no real checkout is 64 levels deep.
-        for _ in 0..<64 {
-            if FileManager.default.fileExists(atPath: current.appendingPathComponent(".git").path) {
-                return current
-            }
-            let parent = current.deletingLastPathComponent().standardizedFileURL
-            if parent.path == current.path { break } // hit "/"
-            current = parent
-        }
-        return nil
     }
 
     // MARK: - Reading
@@ -140,7 +78,18 @@ final class ProjectNoteStore {
             return ProjectNoteDocument()
         }
         do {
-            return try JSONDecoder.projectNotes.decode(ProjectNoteDocument.self, from: data)
+            var document = try JSONDecoder.projectNotes.decode(ProjectNoteDocument.self, from: data)
+
+            // v1 keyed notes by working-directory path; v2 keys them by tab. The old keys can't be
+            // mapped onto tabs, so drop them rather than showing a note against the wrong project.
+            // Nothing is deleted from disk here -- the file is only rewritten when an edit is made.
+            if document.schemaVersion < 2 {
+                logger.info("dropping \(document.notes.count) path-keyed note(s) from schema v1")
+                document.notes = [:]
+                document.schemaVersion = ProjectNoteDocument.currentVersion
+            }
+
+            return document
         } catch {
             logger.warning("failed to decode projects.json, ignoring: \(error, privacy: .public)")
             return nil

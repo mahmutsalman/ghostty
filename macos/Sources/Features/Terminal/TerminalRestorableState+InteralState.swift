@@ -15,6 +15,10 @@ extension TerminalRestorableState {
         let effectiveFullscreenMode: FullscreenMode?
         let tabColor: TerminalTabColor?
         let titleOverride: String?
+
+        // MARK: - Version 8 (custom fork: Project Overview)
+        /// Stable id this tab's Project Overview note is stored under.
+        let projectNoteID: UUID?
     }
 }
 
@@ -26,6 +30,7 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             effectiveFullscreenMode: controller.fullscreenStyle?.fullscreenMode,
             tabColor: (controller.window as? TerminalWindow)?.tabColor,
             titleOverride: controller.titleOverride,
+            projectNoteID: (controller.window as? TerminalWindow)?.projectNoteID,
         )
     }
 }

@@ -58,7 +58,9 @@ extension TerminalRestorable {
 
 /// The state stored for terminal window restoration.
 final class TerminalRestorableState: TerminalRestorable {
-    static var version: Int { 7 }
+    // Custom fork: 8 adds projectNoteID. The field is optional, so older saved state still decodes
+    // and simply restores a tab with no note attached.
+    static var version: Int { 8 }
     static var minimumVersion: Int { 5 }
 
     var focusedSurface: String? {
@@ -75,6 +77,10 @@ final class TerminalRestorableState: TerminalRestorable {
     }
     var titleOverride: String? {
         internalState.titleOverride
+    }
+    /// Custom fork (Slice 6): the tab's Project Overview note id.
+    var projectNoteID: UUID? {
+        internalState.projectNoteID
     }
 
     /// Internal State we use to perform unit tests
@@ -170,6 +176,12 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
 
         // Restore the tab title override
         c.titleOverride = state.titleOverride
+
+        // Custom fork (Slice 6): reattach this tab to its Project Overview note. Without this the
+        // window gets a fresh id on relaunch and the note orphans.
+        if let projectNoteID = state.projectNoteID {
+            (window as? TerminalWindow)?.projectNoteID = projectNoteID
+        }
 
         // Setup our restored state on the controller
         // Find the focused surface in surfaceTree

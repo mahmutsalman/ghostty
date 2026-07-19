@@ -50,7 +50,9 @@ struct ProjectOverviewView: View {
                 }
             }
         }
-        .frame(minWidth: 640, minHeight: 480)
+        // maxWidth/maxHeight, not minWidth: a minimum here lets the content demand more room than
+        // the window has and overflow it. The floor belongs on the window (`window.minSize`).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         // Focus is owned by the view model (the key handler is in AppKit), so mirror it in both
         // directions: model -> FocusState to honour Tab, and back so clicking into an editor

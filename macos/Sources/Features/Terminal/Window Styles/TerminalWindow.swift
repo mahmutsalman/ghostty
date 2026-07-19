@@ -58,6 +58,15 @@ class TerminalWindow: NSWindow {
         windowController as? TerminalController
     }
 
+    /// Custom fork (Slice 6): stable identity for this tab's Project Overview note.
+    ///
+    /// Notes belong to the *tab*, not to its working directory: a Claude Code session is started
+    /// from `~` and told which project to work on, so every tab reports the same cwd and the
+    /// directory carries no information about which project the tab is for.
+    ///
+    /// Generated once per tab and carried through window restoration, so notes survive a quit.
+    var projectNoteID: UUID = UUID()
+
     /// The color assigned to this window's tab. Setting this updates the tab color indicator
     /// and marks the window's restorable state as dirty.
     var tabColor: TerminalTabColor = .none {

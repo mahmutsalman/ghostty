@@ -12,11 +12,12 @@ struct ProjectCard: Identifiable {
     let title: String
     let color: TerminalTabColor
 
-    /// The terminal's working directory, or `nil` when it never reported one.
+    /// The terminal's working directory, or `nil` when it never reported one. Shown for orientation
+    /// only — the note is keyed to the tab, not to this.
     let pwd: String?
 
-    /// The key this card's note is stored under, or `nil` when there's no usable `pwd`.
-    let noteKey: String?
+    /// The key this card's note is stored under: the tab's stable `projectNoteID`.
+    let noteKey: String
 
     /// How many surfaces (splits) this tab holds. 1 for an unsplit tab.
     let splitCount: Int
@@ -24,8 +25,6 @@ struct ProjectCard: Identifiable {
     /// The tab to bring forward when this card is activated. Weak so a tab closed while the overview
     /// is open can't be resurrected by a stale reference.
     weak var window: NSWindow?
-
-    var hasWorkingDirectory: Bool { noteKey != nil }
 
     /// Home-relative path for display, e.g. `~/Documents/MyCodingProjects`.
     var displayPath: String? { pwd?.abbreviatedPath }
@@ -61,7 +60,9 @@ final class ProjectOverviewViewModel: ObservableObject {
         store.reloadIfChangedOnDisk()
 
         cards = Self.orderedTerminalWindows().compactMap { window in
-            guard let controller = window.windowController as? TerminalController else { return nil }
+            guard let controller = window.windowController as? TerminalController,
+                  let terminalWindow = window as? TerminalWindow
+            else { return nil }
 
             // A tab that has never been focused has no focusedSurface, so fall back to its first
             // split. focusedSurface keeps its last non-nil value when a window loses key, so
@@ -78,9 +79,9 @@ final class ProjectOverviewViewModel: ObservableObject {
                 // Read titleOverride first: window.title is the *decorated* title (computeTitle adds
                 // a bell glyph), so the override is the clean name the user chose.
                 title: controller.titleOverride ?? window.title,
-                color: (window as? TerminalWindow)?.tabColor ?? .none,
+                color: terminalWindow.tabColor,
                 pwd: pwd,
-                noteKey: ProjectNoteStore.key(forPwd: pwd),
+                noteKey: terminalWindow.projectNoteID.uuidString,
                 splitCount: max(surfaces.count, 1),
                 window: window)
         }
@@ -88,8 +89,7 @@ final class ProjectOverviewViewModel: ObservableObject {
         // Reload note text from the store for everything now on screen. Rebuilt from scratch so a
         // note edited elsewhere (or in another Ghostty instance) shows its current value.
         noteTexts = cards.reduce(into: [:]) { result, card in
-            guard let key = card.noteKey else { return }
-            result[key] = store.note(for: key).text
+            result[card.noteKey] = store.note(for: card.noteKey).text
         }
 
         focusedCard = nil
@@ -119,10 +119,9 @@ final class ProjectOverviewViewModel: ObservableObject {
         jump(to: card)
     }
 
-    /// Put the caret in the selected card's note. No-op for a card that can't hold one.
+    /// Put the caret in the selected card's note.
     func focusSelectedNote() {
-        guard let card = cards.first(where: { $0.id == selection }), card.hasWorkingDirectory
-        else { return }
+        guard let card = cards.first(where: { $0.id == selection }) else { return }
         focusedCard = card.id
     }
 
@@ -154,10 +153,9 @@ final class ProjectOverviewViewModel: ObservableObject {
     // MARK: - Notes
 
     /// A binding for a card's note editor. Writes through to the store, which debounces the actual
-    /// disk write. Cards with no working directory get a constant empty binding — there is nowhere
-    /// to persist their note, and the card renders an explanation instead of an editor.
+    /// disk write.
     func noteBinding(for card: ProjectCard) -> Binding<String> {
-        guard let key = card.noteKey else { return .constant("") }
+        let key = card.noteKey
         return Binding(
             get: { [weak self] in self?.noteTexts[key] ?? "" },
             set: { [weak self] text in

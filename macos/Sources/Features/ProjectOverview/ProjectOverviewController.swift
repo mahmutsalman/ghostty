@@ -12,7 +12,8 @@ import SwiftUI
 final class ProjectOverviewController: NSWindowController, NSWindowDelegate {
     static let shared = ProjectOverviewController()
 
-    private let viewModel = ProjectOverviewViewModel()
+    /// Exposed so `ProjectOverviewWindow` can route key events into it.
+    private(set) var viewModel: ProjectOverviewViewModel?
 
     private init() {
         // .titled + .fullSizeContentView with a hidden title rather than .borderless: we still get
@@ -35,6 +36,9 @@ final class ProjectOverviewController: NSWindowController, NSWindowDelegate {
 
         super.init(window: window)
 
+        let viewModel = ProjectOverviewViewModel()
+        self.viewModel = viewModel
+
         window.delegate = self
         window.contentView = NSHostingView(
             rootView: ProjectOverviewView().environmentObject(viewModel))
@@ -56,7 +60,7 @@ final class ProjectOverviewController: NSWindowController, NSWindowDelegate {
 
     func show() {
         // Snapshot before the window appears so the grid never renders a stale frame.
-        viewModel.snapshot()
+        viewModel?.snapshot()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

@@ -44,6 +44,16 @@ final class ProjectOverviewViewModel: ObservableObject {
     /// Two tabs open on the same project share a key, so editing one card updates the other live.
     @Published var noteTexts: [String: String] = [:]
 
+    /// The card the arrow keys are pointing at.
+    @Published var selection: UUID?
+
+    /// Drives the note editors' `@FocusState`. Set to a card's id to put the caret in its note.
+    @Published var focusedCard: UUID?
+
+    /// The grid is two columns, so up/down move by two. Lives here because the key handling that
+    /// needs it is in AppKit, not in the view.
+    static let columnCount = 2
+
     private let store = ProjectNoteStore.shared
 
     /// Rebuild the card list from the app's current terminals. Called every time the overview opens.
@@ -81,6 +91,47 @@ final class ProjectOverviewViewModel: ObservableObject {
             guard let key = card.noteKey else { return }
             result[key] = store.note(for: key).text
         }
+
+        focusedCard = nil
+        // Keep the previous selection if that tab is still open, so reopening the overview doesn't
+        // dump you back at the top of the grid.
+        if selection == nil || !cards.contains(where: { $0.id == selection }) {
+            selection = cards.first?.id
+        }
+    }
+
+    // MARK: - Keyboard
+
+    /// Move the selection by `offset` positions, clamped at both ends.
+    ///
+    /// Clamped rather than wrapping: in a wall of similar-looking cards, jumping from the last back
+    /// to the first reads as a bug rather than a feature.
+    func moveSelection(by offset: Int) {
+        guard !cards.isEmpty else { return }
+        let current = cards.firstIndex { $0.id == selection } ?? 0
+        let target = max(0, min(cards.count - 1, current + offset))
+        selection = cards[target].id
+    }
+
+    /// Jump to whichever card is selected.
+    func activateSelection() {
+        guard let card = cards.first(where: { $0.id == selection }) else { return }
+        jump(to: card)
+    }
+
+    /// Put the caret in the selected card's note. No-op for a card that can't hold one.
+    func focusSelectedNote() {
+        guard let card = cards.first(where: { $0.id == selection }), card.hasWorkingDirectory
+        else { return }
+        focusedCard = card.id
+    }
+
+    /// Jump to the card whose note is currently being edited (⌘Return). Falls back to the selection
+    /// so the shortcut still works if focus tracking ever misses a click.
+    func activateFocusedNote() {
+        let id = focusedCard ?? selection
+        guard let id, let card = cards.first(where: { $0.id == id }) else { return }
+        jump(to: card)
     }
 
     /// Terminal windows in a stable, human-meaningful order: grouped by window, and within a window

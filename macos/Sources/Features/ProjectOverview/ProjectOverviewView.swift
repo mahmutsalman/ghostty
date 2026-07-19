@@ -7,10 +7,13 @@ import SwiftUI
 struct ProjectOverviewView: View {
     @EnvironmentObject private var viewModel: ProjectOverviewViewModel
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 20),
-        GridItem(.flexible(), spacing: 20),
-    ]
+    /// Mirrors `viewModel.focusedCard`. Focus is driven from the view model because the keyboard
+    /// handling that sets it lives in `ProjectOverviewWindow` (AppKit).
+    @FocusState private var focusedCard: UUID?
+
+    private let columns = Array(
+        repeating: GridItem(.flexible(), spacing: 20),
+        count: ProjectOverviewViewModel.columnCount)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,21 +23,45 @@ struct ProjectOverviewView: View {
             if viewModel.cards.isEmpty {
                 empty
             } else {
-                ScrollView(.vertical) {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(viewModel.cards) { card in
-                            ProjectCardView(
-                                card: card,
-                                note: viewModel.noteBinding(for: card),
-                                onActivate: { viewModel.jump(to: card) })
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        LazyVGrid(columns: columns, spacing: 20) {
+                            ForEach(viewModel.cards) { card in
+                                ProjectCardView(
+                                    card: card,
+                                    note: viewModel.noteBinding(for: card),
+                                    isSelected: viewModel.selection == card.id,
+                                    focus: $focusedCard,
+                                    onActivate: { viewModel.jump(to: card) })
+                                    .id(card.id)
+                                    .onTapGesture { viewModel.selection = card.id }
+                            }
+                        }
+                        .padding(24)
+                    }
+                    // onReceive rather than onChange: the two-parameter onChange is macOS 14+ and
+                    // this app deploys to 13.0.
+                    .onReceive(viewModel.$selection) { new in
+                        guard let new else { return }
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(new, anchor: .center)
                         }
                     }
-                    .padding(24)
                 }
             }
         }
         .frame(minWidth: 640, minHeight: 480)
         .background(Color(nsColor: .windowBackgroundColor))
+        // Focus is owned by the view model (the key handler is in AppKit), so mirror it in both
+        // directions: model -> FocusState to honour Tab, and back so clicking into an editor
+        // updates what ⌘Return will act on.
+        .onReceive(viewModel.$focusedCard) { focusedCard = $0 }
+        // And back, so clicking straight into an editor (rather than tabbing into it) still tells
+        // the model which note ⌘Return should act on. The single-parameter onChange is deprecated
+        // in macOS 14 but is the only form available at this app's 13.0 deployment target.
+        .onChange(of: focusedCard) { newValue in
+            if viewModel.focusedCard != newValue { viewModel.focusedCard = newValue }
+        }
     }
 
     private var header: some View {

@@ -8,6 +8,8 @@ import SwiftUI
 struct ProjectCardView: View {
     let card: ProjectCard
     @Binding var note: String
+    let isSelected: Bool
+    var focus: FocusState<UUID?>.Binding
     let onActivate: () -> Void
 
     private var accent: Color {
@@ -36,7 +38,9 @@ struct ProjectCardView: View {
                 .fill(accent.opacity(0.07)))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+                .strokeBorder(
+                    isSelected ? accent : Color(nsColor: .separatorColor),
+                    lineWidth: isSelected ? 3 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
@@ -100,6 +104,9 @@ struct ProjectCardView: View {
                     .font(.system(size: 13))
                     .scrollContentBackground(.hidden)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // ⌘Return-to-jump while editing is handled in ProjectOverviewWindow.keyDown:
+                    // SwiftUI's onKeyPress is macOS 14+ and this app deploys to 13.0.
+                    .focused(focus, equals: card.id)
             }
             .frame(maxHeight: .infinity)
         } else {

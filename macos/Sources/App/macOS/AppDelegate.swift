@@ -425,6 +425,10 @@ class AppDelegate: NSObject,
         // so remove them all now. In the future we may want to be
         // more selective and only remove surface-targeted notifications.
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+
+        // Custom fork (Slice 6): note edits are debounced, so ⌘Q within the debounce window would
+        // otherwise lose whatever was just typed into the Project Overview.
+        ProjectNoteStore.shared.flushNow()
     }
 
     /// This is called when the application is already open and someone double-clicks the icon
@@ -982,6 +986,11 @@ class AppDelegate: NSObject,
 
     @IBAction func toggleQuickTerminal(_ sender: Any) {
         quickController.toggle()
+    }
+
+    /// Custom fork (Slice 6): show the Project Overview grid.
+    @IBAction func showProjectOverview(_ sender: Any?) {
+        ProjectOverviewController.shared.toggle()
     }
 
     /// Toggles visibility of all Ghosty Terminal windows. When hidden, activates Ghostty as the frontmost application

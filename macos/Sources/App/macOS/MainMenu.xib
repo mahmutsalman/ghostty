@@ -364,6 +364,12 @@
                                     <action selector="toggleQuickTerminal:" target="bbz-4X-AYv" id="qDV-sz-Agc"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Project Overview" keyEquivalent="O" id="pOv-Mn-Ov1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="showProjectOverview:" target="bbz-4X-AYv" id="pOv-Ac-Ov2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="bC9-n9-RbJ"/>
                             <menuItem title="Terminal Inspector" id="QwP-M5-fvh">
                                 <modifierMask key="keyEquivalentModifierMask"/>

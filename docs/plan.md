@@ -63,6 +63,19 @@ upstream-syncable. (Stays at milestone level until Phases 1–3 surface the real
 - Slice 8 — Collapsed multi-project panel (per-project collapsed terminals, expand to pick).
 - Slice 9 — Seamless project↔project switching.
 
+## Shipped out of band — Stream color integration (2026-06-26)
+User-requested mid-session, ahead of Phase 2. Ghostty's active tab now recolors from the ProjectTwitch
+`!color` chat command AND the broadcaster control panel, via the same `stream-color.json` file bridge the
+ProjectCycle VS Code extension + ThinkCanvas use. New `StreamColorBridge` (polls + maps hex→palette +
+reset/duration); daemon + `control.py`/`control.html` updated in the ProjectTwitch repo. See `adr/0002`.
+
 ## Current focus
-**Phase 1 → Slice 1 (whole-tab color fill).** Not started — planning only (2026-06-25). First implementation
-session: set up build toolchain (`CLAUDE.local.md`), then run `/where-am-i`, then begin Slice 1.
+**Phase 1 (Color & Visual Polish) — COMPLETE.** All 4 slices shipped + verified (commits `9a9de49`,
+`ddaedce`, `e9958d4`, `351b7e1`):
+- Slice 1 whole-tab color fill — done
+- Slice 2 bigger tab font — done
+- Slice 3 per-terminal background tint — done
+- Slice 4 18-color ProjectsCycle palette — done
+
+**Next:** Phase 2 (Navigation & Shortcuts) — tab-switch keybinds + the grid "all tabs" overview. Run
+`/where-am-i` at the next session start, then `/replan-from-here` to derive Slice 5's first tasks.

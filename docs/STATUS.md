@@ -1,36 +1,37 @@
-# STATUS — Ghostty Custom Fork
+# Status — Ghostty Custom Fork
 
-_Rewritten by `/checkpoint`. Read by `/where-am-i`._
+**Last updated**: 2026-06-26 03:11
+**Current phase**: Phase 1 (Color & Visual Polish) — COMPLETE
+**Current slice**: between phases — next is Phase 2 (Navigation & Shortcuts)
 
-**Last updated:** 2026-06-25 (Day 0 — project initialized, planning only)
+---
 
-## Where we are
-Day 0 complete. Forked `ghostty-org/ghostty` → `mahmutsalman/ghostty`, cloned to
-`EfficiencApps3/ghostty`. Repo architecture scanned and mapped into `design.md`. Adaptive Project
-Execution methodology activated for this project. Plan written: 4 phases, Phase 1 (Color & Visual
-Polish) sliced into 4. **No code written yet — Mahmut explicitly deferred implementation.**
+## Last Completed Task
+Stream color integration shipped (out of band): Ghostty's active tab recolors from the ProjectTwitch
+`!color` command + the broadcaster control panel, via the shared `stream-color.json` file bridge. All of
+Phase 1's 4 color/visual slices are also done and verified by the user.
 
-## Next concrete action
-**T-0001** — stand up the build toolchain (pinned Zig + Xcode), get a known-good `zig build` + macOS app
-launch, record versions/commands in `CLAUDE.local.md`. Then T-0002 (trace tab-color render path) → T-0003
-(whole-tab fill). Run `/where-am-i` at the start of that session.
+## Next Concrete Action
+Start Phase 2: run `/replan-from-here` to derive Slice 5's first tasks (tab-switch keyboard shortcuts —
+mostly exposing/configuring the existing `goto_tab`/`move_tab` actions, then the macOS grid "all tabs"
+overview built on the existing `toggle_tab_overview` action).
 
-## Recent decisions
-- Adaptive Project Execution (Claude-writes-the-code variant), chosen over Adaptive Build, because the
-  Zig/Swift codebase is new to Mahmut and fastest path to working features is Claude implementing + Mahmut
-  reviewing. (2026-06-25)
-- Phase 1 = color/visual first (low risk, high daily value, learns the codebase) before the harder
-  navigation (Phase 2) and multi-project workspace (Phase 3).
-- macOS-first; keep the diff upstream-syncable (additive over invasive).
+## Active Blockers
+- none
 
-## Open questions
-- ProjectsCycle + ThinkCanvas exact hex palettes — locate repos, extract (Slice 4).
-- macOS `NSTabBar` customization limits for font/size/whole-tab fill (Tahoe vs Ventura).
-- Is `toggle_tab_overview` implemented on macOS or GTK-only? (Phase 2 build-vs-extend.)
-- "Project" as a persisted first-class concept vs ephemeral overview grouping (Phase 3).
+## Open Questions
+- Only the dev build carries the StreamColorBridge watcher; using it live on stream means running our
+  build instead of prod Ghostty. Decide whether to replace prod or keep dev-only.
+- ProjectsCycle is the live palette; keep ThinkCanvas as a second selectable set, or leave as-is? (deferred)
+- Phase 2: is `toggle_tab_overview` implemented on macOS or GTK-only? (build-vs-extend)
 
-## Notes
-- Remotes: `origin` = `mahmutsalman/ghostty`, `upstream` = `ghostty-org/ghostty`. Sync upstream with
-  `git fetch upstream && git merge upstream/main` (or rebase customizations).
-- Planning docs (`docs/`, `CLAUDE.md`) are currently **untracked / uncommitted** — commit when ready,
-  ideally on a `custom/*` branch to keep `main` clean for upstream sync.
+## Recent Decisions (last 3)
+- ADR-0002 — Viewer/broadcaster active-tab color via the ProjectTwitch file bridge
+- ADR-0001 — Project kickoff: fork strategy, methodology variant (Claude-writes-code), phase ordering
+
+## Build / run notes
+- Toolchain: Zig 0.15.2 (`~/.local/bin/zig`) + Xcode 26.3 + Metal Toolchain. `zig build` → `zig-out/Ghostty.app`.
+- Dev build bundle id is `com.mitchellh.ghostty.debug` (coexists with prod `com.mitchellh.ghostty`).
+- Relaunch dev ONLY by unique path: `pkill -9 -f "EfficiencApps3/ghostty/zig-out/Ghostty.app"` then
+  `open -n zig-out/Ghostty.app`. Never script keystrokes to "Ghostty" by name (ambiguous with prod).
+- All Phase-1 + stream work committed on branch `custom/features`; nothing pushed yet.

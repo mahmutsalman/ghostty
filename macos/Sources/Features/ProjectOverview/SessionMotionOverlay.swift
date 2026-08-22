@@ -2,6 +2,8 @@ import AVFoundation
 import AppKit
 import OSLog
 
+
+
 /// Custom fork: plays a session's GIF or video **behind** that tab's terminal text.
 ///
 /// ## Why this exists at all
@@ -18,19 +20,27 @@ import OSLog
 /// video happens to be. Since the existing still watermark renders *under* the text, that would also
 /// make a GIF tab look different from a still tab.
 ///
-/// The window's content view is a `TerminalViewContainer` holding two layers:
+/// So this view goes *under* the terminal-hosting view instead, and only that surface is asked to
+/// draw its background slightly translucent, through the per-tab overlay config that already exists
+/// for the watermark. Metal still draws the glyphs at full opacity, so text stays sharp.
 ///
-///     TerminalViewContainer
-///     ├── glassEffectView     the terminal background colour, opaque
-///     ├── [this view]         ← inserted here
-///     └── terminalView        the surface; Metal draws the cells and glyphs
-///
-/// Slotting in between them, and then asking *only this surface* to draw its background slightly
-/// translucent (via the per-tab overlay config that already exists for the watermark), puts the
-/// animation under the glyphs while the opaque glass layer below guarantees the desktop can never
-/// show through. Metal still draws the text at full opacity, so it stays sharp.
+///     window.contentView
+///     ├── [this view]     opaque, fills the content view, plays the clip
+///     └── NSHostingView<TerminalView<…>>   the surface; Metal draws cells and glyphs
 ///
 /// Zero Zig changes.
+///
+/// ## Two things that made this invisible while being entirely "installed"
+///
+/// 1. **Position was found by z-order.** Inserting below `subviews.last` assumed the terminal is
+///    topmost. Overlays get re-added on top as windows become main, so that landed in the wrong
+///    place. The host is now located by *what it contains* — a `Ghostty.SurfaceView` — not by index.
+///
+/// 2. **`window.isOpaque` must be false.** The compositor discards a layer's alpha entirely while
+///    the window is opaque, so the surface's translucent background composited against black rather
+///    than against this view. The view was present, sized, unhidden and playing, and still showed
+///    nothing. Flipping the window is safe *here specifically* because this view is opaque and fills
+///    the content view, so there is nothing for the desktop to show through.
 @MainActor
 final class SessionMotionView: NSView {
     static let identifier = NSUserInterfaceItemIdentifier("com.ghostty.custom.sessionMotion")
@@ -43,6 +53,9 @@ final class SessionMotionView: NSView {
     private var looper: AVPlayerLooper?
     private var imageView: NSImageView?
     private(set) var sourceURL: URL?
+
+    /// Whether this view flipped the window to non-opaque and therefore owes it a restore.
+    fileprivate var restoreOpaqueWindow = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -150,10 +163,18 @@ final class SessionMotionView: NSView {
     static func install(in window: NSWindow, url: URL, kind: ProjectAttachment.Motion) -> Bool {
         guard let container = window.contentView else { return false }
 
-        // The topmost subview is the terminal surface host; the glass background sits below it.
-        // Going in directly beneath the top one lands us between the two.
-        guard let top = container.subviews.last else {
-            logger.warning("no subviews in the content view; cannot install the motion layer")
+        // 🔴 Find the terminal host SEMANTICALLY, not by position.
+        //
+        // This used to insert below `subviews.last` on the assumption that the topmost subview is
+        // the terminal. It is not: this fork also pins a `SurfaceTintOverlayView` on top for the
+        // tab-colour wash, and `updateSurfaceTint` re-adds it (moving it to the end) whenever a
+        // window becomes main. Going "below the last one" therefore landed either above the
+        // terminal — where an opaque layer hides the text — or below the opaque glass background,
+        // where nothing is visible at all. Both look like the feature is broken.
+        //
+        // The terminal host is the one whose subtree actually contains a surface.
+        guard let host = container.subviews.first(where: { $0.containsGhosttySurface }) else {
+            logger.warning("no terminal surface in the content view; cannot install the motion layer")
             return false
         }
 
@@ -162,9 +183,20 @@ final class SessionMotionView: NSView {
             view = existing
         } else {
             view = SessionMotionView(frame: container.bounds)
-            container.addSubview(view, positioned: .below, relativeTo: top)
+            container.addSubview(view, positioned: .below, relativeTo: host)
         }
         view.frame = container.bounds
+
+        // 🔴 The compositor discards a layer's alpha while the window is marked opaque, so the
+        // surface's translucent background composites against black instead of against the view
+        // underneath -- the animation is present, sized and unhidden, and still invisible.
+        // Safe here specifically because this view is opaque and fills the content view, so there
+        // is nothing for the desktop to show through.
+        if window.isOpaque {
+            view.restoreOpaqueWindow = true
+            window.isOpaque = false
+        }
+
         view.show(url: url, kind: kind)
         view.setActive(window.isMainWindow)
         return true
@@ -173,6 +205,7 @@ final class SessionMotionView: NSView {
     static func remove(from window: NSWindow) {
         guard let container = window.contentView else { return }
         for case let view as SessionMotionView in container.subviews {
+            if view.restoreOpaqueWindow { window.isOpaque = true }
             view.teardown()
             view.removeFromSuperview()
         }
@@ -184,5 +217,17 @@ final class SessionMotionView: NSView {
         for case let view as SessionMotionView in container.subviews {
             view.setActive(active)
         }
+    }
+}
+
+
+private extension NSView {
+    /// True when this view's subtree hosts a Ghostty terminal surface.
+    ///
+    /// Used to identify the terminal-hosting subview by what it *is* rather than by where it sits
+    /// in the z-order, which changes as overlays are added and re-added.
+    var containsGhosttySurface: Bool {
+        if self is Ghostty.SurfaceView { return true }
+        return subviews.contains { $0.containsGhosttySurface }
     }
 }

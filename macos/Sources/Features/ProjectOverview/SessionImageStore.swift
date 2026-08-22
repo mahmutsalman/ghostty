@@ -21,8 +21,22 @@ import UniformTypeIdentifiers
 /// 🔴 **Nothing here ever deletes a user image.** There is no cleanup pass, no TTL, no orphan
 /// sweep, and no "reclaim space" button — by decision, see ADR-0004. The only `remove` in this file
 /// removes a JSON entry, not a file.
+extension Notification.Name {
+    /// Posted (object: the note key) when a video finishes transcoding and can finally play.
+    static let sessionMediaReady = Notification.Name("com.ghostty.custom.sessionMediaReady")
+}
+
 final class SessionImageStore {
     static let shared = SessionImageStore()
+
+    /// Attachment ids whose clip is still being transcoded.
+    ///
+    /// Read by the card so a video that is still converting says "PREPARING…" rather than
+    /// "STILL ONLY" — otherwise the ten seconds after a paste look exactly like the failure mode.
+    /// Mutated only on the main queue.
+    private(set) var preparing: Set<UUID> = []
+
+    func isPreparing(_ id: UUID) -> Bool { preparing.contains(id) }
 
     fileprivate static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier!,
@@ -374,10 +388,35 @@ final class SessionImageStore {
         var sourceRelative: String?
         if case .motion(let kind, let url, let isTemporary) = source {
             motion = kind
-            sourceRelative = copySource(url, id: id, noteKey: noteKey, dir: dir)
-            // Only ever a file this class spilled itself. A user's own file is never touched --
-            // ADR-0004 is about *their* media, and this is our scratch copy of it.
-            if isTemporary { try? FileManager.default.removeItem(at: url) }
+            switch kind {
+            case .video:
+                // 🔴 Transcoded, never copied verbatim. The clip that exposed this was 2160x3840 at
+                // 60 fps and 93 MB; stored as-is it blew the size cap, and even under the cap it
+                // would have meant decoding 4K60 continuously behind a terminal that stays open all
+                // day, to show a picture at 15% opacity where no 4K detail is visible anyway.
+                // Downscaling makes the source size stop mattering, which removes the whole class
+                // of "too big, silently became a still".
+                let relative = "\(noteKey)/\(id.uuidString).mp4"
+                // Recorded optimistically: the export runs after this returns. `motionURL(for:)`
+                // checks the file exists, so an export that fails or is cut short by a quit simply
+                // reads as "no clip yet" and the attachment shows its still. Nothing dangles.
+                sourceRelative = relative
+                preparing.insert(id)
+                transcodeVideo(
+                    url,
+                    to: Self.attachmentsURL.appendingPathComponent(relative),
+                    id: id,
+                    noteKey: noteKey,
+                    cleanUp: isTemporary ? url : nil)
+
+            case .gif:
+                // A GIF is already compressed and typically small, and there is no cheap re-encode
+                // that keeps the frame timing, so this one is copied as-is under the size cap.
+                sourceRelative = copySource(url, id: id, noteKey: noteKey, dir: dir)
+                // Only ever a file this class spilled itself. A user's own file is never touched --
+                // ADR-0004 is about *their* media, and this is our scratch copy of it.
+                if isTemporary { try? FileManager.default.removeItem(at: url) }
+            }
         }
 
         return ProjectAttachment(
@@ -422,6 +461,76 @@ final class SessionImageStore {
     func takeLastSourceSkip() -> SourceSkip? {
         defer { lastSourceSkip = nil }
         return lastSourceSkip
+    }
+
+    /// Re-encode a video into the store at a size worth showing behind text, with no audio track.
+    ///
+    /// Audio is dropped by rebuilding the asset as a composition holding only the video track —
+    /// playback is muted anyway, so it is pure weight. Runs asynchronously and posts
+    /// `.sessionMediaReady` when the clip is finally playable.
+    private func transcodeVideo(
+        _ url: URL,
+        to destination: URL,
+        id: UUID,
+        noteKey: String,
+        cleanUp temporary: URL?
+    ) {
+        let asset = AVURLAsset(url: url)
+
+        func finish(_ ok: Bool, _ why: String?) {
+            DispatchQueue.main.async {
+                self.preparing.remove(id)
+                if let temporary { try? FileManager.default.removeItem(at: temporary) }
+                if ok {
+                    NotificationCenter.default.post(name: .sessionMediaReady, object: noteKey)
+                } else {
+                    Self.logger.error("video transcode failed: \(why ?? "unknown", privacy: .public)")
+                    self.lastSourceSkip = .copyFailed(why ?? "could not convert the clip")
+                    // Still tell the world: the card has to stop saying "PREPARING…".
+                    NotificationCenter.default.post(name: .sessionMediaReady, object: noteKey)
+                }
+            }
+        }
+
+        guard let track = asset.tracks(withMediaType: .video).first else {
+            finish(false, "no video track"); return
+        }
+
+        let composition = AVMutableComposition()
+        guard let videoTrack = composition.addMutableTrack(
+            withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { finish(false, "could not build the composition"); return }
+
+        do {
+            try videoTrack.insertTimeRange(
+                CMTimeRange(start: .zero, duration: asset.duration), of: track, at: .zero)
+            // Carry the rotation, or a portrait phone clip comes out on its side.
+            videoTrack.preferredTransform = track.preferredTransform
+        } catch {
+            finish(false, error.localizedDescription); return
+        }
+
+        guard let session = AVAssetExportSession(
+            asset: composition, presetName: AVAssetExportPreset960x540)
+        else { finish(false, "no exporter for this clip"); return }
+
+        try? FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: destination)
+
+        session.outputURL = destination
+        session.outputFileType = .mp4
+        session.exportAsynchronously {
+            switch session.status {
+            case .completed:
+                let bytes = (try? FileManager.default.attributesOfItem(
+                    atPath: destination.path))?[.size] as? Int ?? 0
+                Self.logger.info("transcoded session clip to \(bytes / 1024) KB")
+                finish(true, nil)
+            default:
+                finish(false, session.error?.localizedDescription ?? "export did not complete")
+            }
+        }
     }
 
     /// Copy the original GIF/video next to the still. Returns nil when it was skipped.

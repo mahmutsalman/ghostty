@@ -71,6 +71,20 @@ final class SessionBackgroundController {
         // Only the APP-level broadcast matters: ghostty_app_update_config re-applies the app config
         // to every surface, which wipes our per-tab overlay. A surface-level notification (object
         // is a SurfaceView) is either ours or another surface's and must be ignored.
+        // A pasted video is transcoded in the background, so the clip does not exist yet when the
+        // paste returns. This is what turns the still into a moving picture once it does.
+        NotificationCenter.default.addObserver(
+            forName: .sessionMediaReady,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let key = notification.object as? String else { return }
+            Task { @MainActor in
+                self?.refresh(noteKey: key)
+                ProjectOverviewController.shared.viewModel?.reloadImages(for: key)
+            }
+        }
+
         NotificationCenter.default.addObserver(
             forName: .ghosttyConfigDidChange,
             object: nil,

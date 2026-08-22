@@ -140,19 +140,35 @@ struct ProjectCardView: View {
         .help(help)
     }
 
-    /// Says out loud that a card is showing a still of something that moves, and that the terminal
-    /// watermark behind it will be that still.
+    /// Says what this card is actually going to do.
+    ///
+    /// 🔴 Three states, not two. An attachment can be marked as motion and still have **no clip to
+    /// play**: if the original was too large, unreadable, or failed to copy on the way in, only the
+    /// poster frame was kept. That case used to wear a plain "VIDEO" badge and simply never move,
+    /// which is indistinguishable from a broken feature — it is exactly what sent this session
+    /// hunting through the renderer for a bug that was not there. Say it on the card instead.
     @ViewBuilder
     private var motionBadge: some View {
-        if let motion = activeAttachment?.motion {
-            Text(motion == .gif ? "GIF" : "VIDEO")
+        if let attachment = activeAttachment, let motion = attachment.motion {
+            let preparing = SessionImageStore.shared.isPreparing(attachment.id)
+            let playable = SessionImageStore.shared.motionURL(for: attachment) != nil
+            // Three states: converting, ready, or never going to move. The middle ten seconds after
+            // pasting a video used to be indistinguishable from permanent failure.
+            Text(preparing ? "PREPARING…" : (playable ? (motion == .gif ? "GIF" : "VIDEO") : "STILL ONLY"))
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
-                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .background(
+                    Capsule().fill(
+                        preparing ? Color.accentColor.opacity(0.85)
+                            : (playable ? Color.black.opacity(0.55) : Color.orange.opacity(0.85))))
                 .padding(6)
-                .help("Plays here. The watermark behind your terminal uses the still frame.")
+                .help(preparing
+                    ? "Converting the clip for playback…"
+                    : (playable
+                        ? "Plays here and behind your terminal."
+                        : "The original clip was never saved, so this can only ever show a still. Paste it again to fix it."))
         }
     }
 
@@ -201,7 +217,9 @@ struct ProjectCardView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if attachment.motion != nil {
+                // Only claim it plays when there is actually a clip behind it.
+                if attachment.motion != nil,
+                   SessionImageStore.shared.motionURL(for: attachment) != nil {
                     Image(systemName: "play.fill")
                         .font(.system(size: 6))
                         .foregroundStyle(.white)

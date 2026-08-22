@@ -48,6 +48,21 @@ COMMIT="$(git rev-parse --short HEAD)"
   || /usr/libexec/PlistBuddy -c "Add :GhosttyCommit string $COMMIT" "$APP/Contents/Info.plist"
 echo "    version $VERSION build $BUILDNUM commit $COMMIT"
 
+# Name it so there is never any doubt which build is running.
+#
+# 🔴 DISPLAY NAME ONLY -- the bundle id stays com.mitchellh.ghostty on purpose. TCC keys every
+# permission to bundle id + signing identity, so renaming costs nothing, while changing the id
+# would orphan all ~12 grants again AND move the config directory
+# (~/Library/Application Support/com.mitchellh.ghostty/). Not worth it for a label.
+APP_NAME="Ghostty Kinesin"
+# The bundle's FILENAME is what the Dock and Finder label it with -- CFBundleName only drives the
+# menu bar. Both have to match or the Dock keeps saying "Ghostty".
+INSTALL_PATH="/Applications/$APP_NAME.app"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName \"$APP_NAME\"" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName \"$APP_NAME\"" "$APP/Contents/Info.plist" \
+  2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string \"$APP_NAME\"" "$APP/Contents/Info.plist"
+echo "    named \"$APP_NAME\" (bundle id unchanged: permissions survive)"
+
 # 🔴 SUEnableAutomaticChecks must stay false. The upstream release workflow DELETES this key to
 # switch Sparkle on. Leaving it false is what stops Sparkle offering an "update" that would replace
 # this fork with stock Ghostty and silently delete every custom feature.
@@ -92,16 +107,16 @@ if (( install )); then
   mkdir -p "$ARCHIVE_DIR"
   # Archived OUTSIDE /Applications and ~/Applications on purpose: two bundles claiming
   # com.mitchellh.ghostty makes LaunchServices pick one at random.
-  ditto /Applications/Ghostty.app "$ARCHIVE_DIR/Ghostty-official-$STAMP.app"
+  ditto "$INSTALL_PATH" "$ARCHIVE_DIR/Ghostty-$STAMP.app"
   defaults export com.mitchellh.ghostty "$ARCHIVE_DIR/ghostty-defaults-$STAMP.plist" || true
   cp "$HOME/Library/Application Support/Ghostty/projects.json" "$ARCHIVE_DIR/projects-$STAMP.json" || true
 
   echo "==> installing"
-  ditto "$APP" /Applications/Ghostty.app.new
-  mv /Applications/Ghostty.app "/Applications/Ghostty.app.old-$STAMP"
-  mv /Applications/Ghostty.app.new /Applications/Ghostty.app
+  ditto "$APP" "$INSTALL_PATH.new"
+  mv "$INSTALL_PATH" "$INSTALL_PATH.old-$STAMP"
+  mv "$INSTALL_PATH.new" "$INSTALL_PATH"
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
-    -f /Applications/Ghostty.app
+    -f "$INSTALL_PATH"
 
   cat <<'NOTE'
 

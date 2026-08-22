@@ -1,0 +1,125 @@
+#!/bin/zsh
+# Build a production-identity Ghostty from this fork, sign it with Mahmut's Developer ID, and
+# (optionally) install it over /Applications/Ghostty.app.
+#
+#   bin/sign-and-install            build + patch + sign + verify, leave it in zig-out
+#   bin/sign-and-install --install  ...and replace /Applications/Ghostty.app (archives the old one)
+#
+# 🔴 WHY THE SIGNING STEP EXISTS. All three Xcode configurations sign ad-hoc
+# (CODE_SIGN_IDENTITY = "-"); upstream signs and notarizes separately in CI. An ad-hoc signature
+# changes on every rebuild, so macOS treats each build as a different app and every TCC permission
+# has to be granted again -- the "granted it, changed nothing, it asks again" trap. Signing with a
+# stable Developer ID means the grants are given ONCE and survive every future rebuild.
+#
+# 🔴 WHY IT IS NOT AN XCODE PROJECT EDIT. project.pbxproj is an upstream file and would conflict on
+# every merge. Signing after the fact keeps the fork's diff additive.
+set -euo pipefail
+
+R="${0:A:h:h}"
+cd "$R"
+APP="zig-out/Ghostty.app"
+IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: Mahmut Salman (7ZS727Z3N6)}"
+ENTITLEMENTS="macos/GhosttyReleaseLocal.entitlements"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+ARCHIVE_DIR="$HOME/Applications-Archive"
+
+install=0
+[[ "${1:-}" == "--install" ]] && install=1
+
+echo "==> refusing to build over a running instance"
+if pgrep -f "$R/zig-out/Ghostty.app/Contents/MacOS/ghostty" >/dev/null; then
+  echo "    a build from zig-out is RUNNING. Overwriting it invalidates its code pages and macOS"
+  echo "    SIGKILLs it (CODESIGNING / Invalid Page). Quit it first."
+  exit 1
+fi
+
+echo "==> building ReleaseFast (maps to the ReleaseLocal Xcode configuration)"
+export PATH="$HOME/.local/zig-0.16.0:$PATH"
+zig build -Doptimize=ReleaseFast
+
+echo "==> patching version (MARKETING_VERSION is hardcoded 0.1 in every configuration;"
+echo "    upstream releases patch the plist afterwards, so we do the same)"
+VERSION="$(grep -m1 '\.version' build.zig.zon | sed -E 's/.*"([^"]+)".*/\1/' | sed 's/-dev//')"
+BUILDNUM="$(git rev-list --count HEAD)"
+COMMIT="$(git rev-parse --short HEAD)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILDNUM" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :GhosttyCommit $COMMIT" "$APP/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :GhosttyCommit string $COMMIT" "$APP/Contents/Info.plist"
+echo "    version $VERSION build $BUILDNUM commit $COMMIT"
+
+# 🔴 SUEnableAutomaticChecks must stay false. The upstream release workflow DELETES this key to
+# switch Sparkle on. Leaving it false is what stops Sparkle offering an "update" that would replace
+# this fork with stock Ghostty and silently delete every custom feature.
+SU="$(/usr/libexec/PlistBuddy -c 'Print :SUEnableAutomaticChecks' "$APP/Contents/Info.plist" 2>/dev/null || echo missing)"
+if [[ "$SU" != "false" ]]; then
+  echo "    🔴 SUEnableAutomaticChecks is '$SU', expected false — Sparkle could replace the fork."
+  exit 1
+fi
+
+echo "==> signing inner-first with: $IDENTITY"
+# --deep is deprecated and mis-signs nested code; sign each nested bundle explicitly, innermost out.
+S="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+for t in \
+  "$S/XPCServices/Downloader.xpc" \
+  "$S/XPCServices/Installer.xpc" \
+  "$S/Autoupdate" \
+  "$S/Updater.app" \
+  "$APP/Contents/Frameworks/Sparkle.framework" \
+  "$APP/Contents/PlugIns/DockTilePlugin.plugin"
+do
+  [[ -e "$t" ]] || continue
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$t"
+done
+codesign --force --options runtime --timestamp \
+  --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
+
+echo "==> verifying"
+codesign --verify --deep --strict --verbose=1 "$APP"
+codesign -dv --verbose=2 "$APP" 2>&1 | egrep -i 'Identifier=|TeamIdentifier|Authority=Developer|flags'
+if codesign -dv --verbose=2 "$APP" 2>&1 | grep -q adhoc; then
+  echo "    🔴 still ad-hoc — signing did not take."
+  exit 1
+fi
+
+echo "==> launching from the build directory to prove it runs BEFORE anything is installed"
+echo "    (ReleaseLocal entitlements include disable-library-validation; if this fails to load"
+echo "     Sparkle or Metal, that is what to look at)"
+echo "    run: open -n $R/$APP"
+
+if (( install )); then
+  echo "==> archiving the current /Applications/Ghostty.app"
+  mkdir -p "$ARCHIVE_DIR"
+  # Archived OUTSIDE /Applications and ~/Applications on purpose: two bundles claiming
+  # com.mitchellh.ghostty makes LaunchServices pick one at random.
+  ditto /Applications/Ghostty.app "$ARCHIVE_DIR/Ghostty-official-$STAMP.app"
+  defaults export com.mitchellh.ghostty "$ARCHIVE_DIR/ghostty-defaults-$STAMP.plist" || true
+  cp "$HOME/Library/Application Support/Ghostty/projects.json" "$ARCHIVE_DIR/projects-$STAMP.json" || true
+
+  echo "==> installing"
+  ditto "$APP" /Applications/Ghostty.app.new
+  mv /Applications/Ghostty.app "/Applications/Ghostty.app.old-$STAMP"
+  mv /Applications/Ghostty.app.new /Applications/Ghostty.app
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -f /Applications/Ghostty.app
+
+  cat <<'NOTE'
+
+==> DONE. Now the one-time permission re-grant.
+
+Same bundle id, new signing identity => macOS treats this as a different app and every TCC grant
+is orphaned. Promptable ones will ask again; the rest are SILENTLY DENIED until re-added by hand:
+
+  Accessibility · Screen Recording · Full Disk Access · Input Monitoring · Automation
+  Camera · Microphone · Photos · Media & Apple Music · Bluetooth
+  Files and Folders (Desktop / Documents / Downloads / removable / network)
+
+Re-grant them one at a time and test each by USING the feature, not by trusting the checkbox.
+Rollback: quit Ghostty, then
+    mv /Applications/Ghostty.app /Applications/Ghostty.app.fork
+    ditto ~/Applications-Archive/Ghostty-official-<stamp>.app /Applications/Ghostty.app
+The re-grant cost is symmetric — rolling back orphans the grants again.
+NOTE
+else
+  echo "==> NOT installed (pass --install). Signed app is at $R/$APP"
+fi

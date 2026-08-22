@@ -103,18 +103,22 @@ echo "     Sparkle or Metal, that is what to look at)"
 echo "    run: open -n $R/$APP"
 
 if (( install )); then
-  echo "==> archiving the current /Applications/Ghostty.app"
+  echo "==> archiving the current $INSTALL_PATH"
   mkdir -p "$ARCHIVE_DIR"
   # Archived OUTSIDE /Applications and ~/Applications on purpose: two bundles claiming
   # com.mitchellh.ghostty makes LaunchServices pick one at random.
-  ditto "$INSTALL_PATH" "$ARCHIVE_DIR/Ghostty-$STAMP.app"
+  if [ -d "$INSTALL_PATH" ]; then
+    ditto "$INSTALL_PATH" "$ARCHIVE_DIR/Ghostty-$STAMP.app"
+  fi
   defaults export com.mitchellh.ghostty "$ARCHIVE_DIR/ghostty-defaults-$STAMP.plist" || true
   cp "$HOME/Library/Application Support/Ghostty/projects.json" "$ARCHIVE_DIR/projects-$STAMP.json" || true
 
   # Sweep leftovers from previous installs. Safe here and nowhere else: by the time you run an
   # update, nothing is executing from a bundle two installs old. This is what removes the manual
   # `rm -rf ...old-<stamp>` step.
-  for stale in "$INSTALL_PATH".old-*; do
+  # (N) is load-bearing: without it zsh ABORTS the script when the glob matches nothing, and
+  # `set -e` turns that into a failed install that has already archived and not yet installed.
+  for stale in "$INSTALL_PATH".old-*(N); do
     [ -e "$stale" ] || continue
     if pgrep -f "$stale/Contents/MacOS/" >/dev/null 2>&1; then
       echo "    keeping $(basename "$stale") — still running"

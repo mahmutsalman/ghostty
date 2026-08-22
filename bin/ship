@@ -18,7 +18,8 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 if [[ $# -ge 1 ]]; then
   SESSION_ID="$1"
 else
-  NEWEST=$(ls -t "$SESSION_DIR"/*.jsonl 2>/dev/null | head -1) || true
+  # (N) so an empty match expands to nothing instead of aborting the script (zsh nomatch).
+  NEWEST=$(ls -t "$SESSION_DIR"/*.jsonl(N) 2>/dev/null | head -1) || true
   [[ -n "${NEWEST:-}" ]] || { echo "no Claude session found in $SESSION_DIR"; exit 1; }
   SESSION_ID="$(basename "$NEWEST" .jsonl)"
 fi

@@ -111,6 +111,18 @@ if (( install )); then
   defaults export com.mitchellh.ghostty "$ARCHIVE_DIR/ghostty-defaults-$STAMP.plist" || true
   cp "$HOME/Library/Application Support/Ghostty/projects.json" "$ARCHIVE_DIR/projects-$STAMP.json" || true
 
+  # Sweep leftovers from previous installs. Safe here and nowhere else: by the time you run an
+  # update, nothing is executing from a bundle two installs old. This is what removes the manual
+  # `rm -rf ...old-<stamp>` step.
+  for stale in "$INSTALL_PATH".old-*; do
+    [ -e "$stale" ] || continue
+    if pgrep -f "$stale/Contents/MacOS/" >/dev/null 2>&1; then
+      echo "    keeping $(basename "$stale") — still running"
+    else
+      rm -rf "$stale" && echo "    removed $(basename "$stale")"
+    fi
+  done
+
   echo "==> installing"
   ditto "$APP" "$INSTALL_PATH.new"
   mv "$INSTALL_PATH" "$INSTALL_PATH.old-$STAMP"
@@ -118,22 +130,29 @@ if (( install )); then
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
     -f "$INSTALL_PATH"
 
-  cat <<'NOTE'
+  # Hand back the exact command to get the session back, on the clipboard, because the next thing
+  # that happens is Cmd-Q and everything on screen disappears.
+  SESSION_DIR="$HOME/.claude/projects/-Users-$(whoami)"
+  NEWEST=$(ls -t "$SESSION_DIR"/*.jsonl 2>/dev/null | head -1)
+  if [ -n "$NEWEST" ]; then
+    RESUME="claude --resume $(basename "$NEWEST" .jsonl)"
+  else
+    RESUME="claude --continue"
+  fi
+  printf '%s' "$RESUME" | pbcopy 2>/dev/null
 
-==> DONE. Now the one-time permission re-grant.
+  cat <<NOTE
 
-Same bundle id, new signing identity => macOS treats this as a different app and every TCC grant
-is orphaned. Promptable ones will ask again; the rest are SILENTLY DENIED until re-added by hand:
+  ────────────────────────────────────────────────────────────────
+  Installed: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$INSTALL_PATH/Contents/Info.plist")  v$VERSION (build $BUILDNUM)
 
-  Accessibility · Screen Recording · Full Disk Access · Input Monitoring · Automation
-  Camera · Microphone · Photos · Media & Apple Music · Bluetooth
-  Files and Folders (Desktop / Documents / Downloads / removable / network)
+  Next:  1. Cmd-Q
+         2. reopen from Spotlight
+         3. Cmd-V and Enter  ← the resume command is already on your clipboard
 
-Re-grant them one at a time and test each by USING the feature, not by trusting the checkbox.
-Rollback: quit Ghostty, then
-    mv /Applications/Ghostty.app /Applications/Ghostty.app.fork
-    ditto ~/Applications-Archive/Ghostty-official-<stamp>.app /Applications/Ghostty.app
-The re-grant cost is symmetric — rolling back orphans the grants again.
+  No permissions to re-grant: the bundle id and signing identity are unchanged.
+  Old bundles are swept automatically on the next update.
+  ────────────────────────────────────────────────────────────────
 NOTE
 else
   echo "==> NOT installed (pass --install). Signed app is at $R/$APP"

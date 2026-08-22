@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Ghostty Kinesin — the whole update in one command.
+#
+#   bin/update
+#
+# Builds, versions, names, signs with your Developer ID, installs over
+# /Applications/Ghostty Kinesin.app, sweeps old bundles, and puts the
+# claude --resume command on your clipboard.
+#
+# Safe to run with Ghostty open: it MOVES the old bundle aside rather than
+# overwriting it, so your running sessions survive until you quit deliberately.
+exec "${0:A:h}/sign-and-install" --install "$@"

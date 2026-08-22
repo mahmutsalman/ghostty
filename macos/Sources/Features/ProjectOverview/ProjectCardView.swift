@@ -154,7 +154,9 @@ struct ProjectCardView: View {
             let playable = SessionImageStore.shared.motionURL(for: attachment) != nil
             // Three states: converting, ready, or never going to move. The middle ten seconds after
             // pasting a video used to be indistinguishable from permanent failure.
-            Text(preparing ? "PREPARING…" : (playable ? (motion == .gif ? "GIF" : "VIDEO") : "STILL ONLY"))
+            Text(preparing
+                ? SessionImageStore.shared.preparingText(attachment.id)
+                : (playable ? (motion == .gif ? "GIF" : "VIDEO") : "STILL ONLY"))
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
@@ -165,7 +167,7 @@ struct ProjectCardView: View {
                             : (playable ? Color.black.opacity(0.55) : Color.orange.opacity(0.85))))
                 .padding(6)
                 .help(preparing
-                    ? "Converting the clip for playback…"
+                    ? "Fetching and converting the clip…"
                     : (playable
                         ? "Plays here and behind your terminal."
                         : "The original clip was never saved, so this can only ever show a still. Paste it again to fix it."))

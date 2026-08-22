@@ -36,7 +36,22 @@ final class SessionImageStore {
     /// Mutated only on the main queue.
     private(set) var preparing: Set<UUID> = []
 
+    /// What the in-flight work actually is, so the badge can say FETCHING… vs PREPARING… instead of
+    /// one vague state covering a 30-second download and a 5-second convert.
+    private(set) var preparingLabel: [UUID: String] = [:]
+
     func isPreparing(_ id: UUID) -> Bool { preparing.contains(id) }
+    func preparingText(_ id: UUID) -> String { preparingLabel[id] ?? "PREPARING…" }
+
+    private func setPreparing(_ id: UUID, _ label: String) {
+        preparing.insert(id)
+        preparingLabel[id] = label
+    }
+
+    private func clearPreparing(_ id: UUID) {
+        preparing.remove(id)
+        preparingLabel[id] = nil
+    }
 
     fileprivate static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier!,
@@ -149,6 +164,9 @@ final class SessionImageStore {
     /// converge on one path.
     private enum Source {
         case still(NSImage)
+        /// A YouTube link. Fetched to a local clip so it plays offline, without ads, and rides the
+        /// same pipeline as any other video.
+        case youtube(id: String, link: String)
         /// `isTemporary` marks a file *we* spilled from raw pasteboard bytes and therefore own.
         /// Without it every browser-copied GIF would leave a permanent copy in the temp directory.
         case motion(kind: ProjectAttachment.Motion, url: URL, isTemporary: Bool)
@@ -183,6 +201,37 @@ final class SessionImageStore {
         readSource(from: pasteboard) != nil
     }
 
+    /// Video id out of any of YouTube's URL shapes, or nil if this is not a YouTube link.
+    ///
+    /// Deliberately strict: the id charset is checked, so a random string that happens to mention
+    /// youtube.com cannot start a download.
+    static func youtubeVideoID(from string: String) -> String? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count < 512, let url = URL(string: trimmed),
+              let host = url.host?.lowercased()
+        else { return nil }
+
+        let hosts = ["youtube.com", "www.youtube.com", "m.youtube.com",
+                     "music.youtube.com", "youtu.be", "www.youtu.be"]
+        guard hosts.contains(host) else { return nil }
+
+        var candidate: String?
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if host.hasSuffix("youtu.be") {
+            candidate = parts.first
+        } else if url.path == "/watch" {
+            candidate = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "v" }?.value
+        } else if parts.count >= 2, ["shorts", "embed", "live", "v"].contains(parts[0]) {
+            candidate = parts[1]
+        }
+
+        guard let id = candidate, id.count == 11,
+              id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+        else { return nil }
+        return id
+    }
+
     /// Classify a file by extension.
     private static func source(for url: URL) -> Source? {
         if let kind = motionExtensions[url.pathExtension.lowercased()] {
@@ -201,7 +250,18 @@ final class SessionImageStore {
             }
         }
 
-        // 2. Raw motion bytes, for the apps that put the media itself on the pasteboard instead of
+        // 2. A YouTube link.
+        //
+        // 🔴 This is the ONE case where the pasteboard's text is read. Every other branch avoids
+        // `.string` on purpose, so that pasting a URL can never trigger a silent network fetch —
+        // here the fetch *is* the intent, it only fires for a strictly-validated YouTube id, and
+        // the card announces it as FETCHING… rather than going quiet.
+        if let text = pasteboard.string(forType: .string),
+           let id = youtubeVideoID(from: text) {
+            return .youtube(id: id, link: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        // 3. Raw motion bytes, for the apps that put the media itself on the pasteboard instead of
         //    a file reference -- a browser's "Copy Image" on a GIF is the common one. Spilled to a
         //    temp file so they rejoin the same path as a copied file: `AVAssetImageGenerator` needs
         //    a real file, and `CGImageSource` is happier with one.
@@ -220,7 +280,7 @@ final class SessionImageStore {
             }
         }
 
-        // 3. Still bitmaps, in the order that actually matters on this machine: a screenshot puts both
+        // 4. Still bitmaps, in the order that actually matters on this machine: a screenshot puts both
         //    PNG and TIFF on the pasteboard, browsers put JPEG.
         let jpeg = NSPasteboard.PasteboardType("public.jpeg")
         for type in [NSPasteboard.PasteboardType.png, jpeg, NSPasteboard.PasteboardType.tiff] {
@@ -229,7 +289,7 @@ final class SessionImageStore {
             }
         }
 
-        // 4. Last resort: an app that only offers a promise.
+        // 5. Last resort: an app that only offers a promise.
         if let image = NSImage(pasteboard: pasteboard) { return .still(image) }
         return nil
     }
@@ -258,6 +318,10 @@ final class SessionImageStore {
             return gifPoster(url: url)
         case .motion(.video, let url, _):
             return videoPoster(url: url)
+        case .youtube(let id, _):
+            // The published thumbnail, so the card has a real picture immediately instead of a
+            // blank tile for the length of the download.
+            return youtubeThumbnail(id: id)
         }
     }
 
@@ -344,6 +408,34 @@ final class SessionImageStore {
         return low >= total * 98 / 100 || high >= total * 98 / 100
     }
 
+    /// Fetch a video's thumbnail. `hqdefault` exists for every video; `maxresdefault` does not.
+    private static func youtubeThumbnail(id: String) -> NSImage? {
+        for name in ["maxresdefault", "hqdefault"] {
+            guard let url = URL(string: "https://img.youtube.com/vi/\(id)/\(name).jpg") else { continue }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 8
+            let semaphore = DispatchSemaphore(value: 0)
+            var image: NSImage?
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                defer { semaphore.signal() }
+                guard let data, (response as? HTTPURLResponse)?.statusCode == 200,
+                      let decoded = NSImage(data: data), decoded.size.width > 16
+                else { return }
+                image = decoded
+            }.resume()
+            _ = semaphore.wait(timeout: .now() + 10)
+            if let image { return image }
+        }
+        // No thumbnail is not fatal: a neutral tile still gives the card something, and the real
+        // frame replaces it once the clip lands.
+        let placeholder = NSImage(size: NSSize(width: 640, height: 360))
+        placeholder.lockFocus()
+        NSColor(calibratedWhite: 0.12, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: 640, height: 360).fill()
+        placeholder.unlockFocus()
+        return placeholder
+    }
+
     // MARK: - Writing
 
     private func store(source: Source, noteKey: String) -> ProjectAttachment? {
@@ -386,6 +478,22 @@ final class SessionImageStore {
         // watermark uses, so the attachment degrades to a still rather than being lost.
         var motion: ProjectAttachment.Motion?
         var sourceRelative: String?
+
+        if case .youtube(let videoID, let link) = source {
+            motion = .video
+            let relative = "\(noteKey)/\(id.uuidString).mp4"
+            // Optimistic, same contract as a local video: `motionURL(for:)` existence-checks, so a
+            // failed or interrupted download reads as "no clip yet" and the poster stands in.
+            sourceRelative = relative
+            setPreparing(id, "FETCHING…")
+            fetchYouTube(
+                videoID: videoID,
+                link: link,
+                attachment: id,
+                to: Self.attachmentsURL.appendingPathComponent(relative),
+                noteKey: noteKey)
+        }
+
         if case .motion(let kind, let url, let isTemporary) = source {
             motion = kind
             switch kind {
@@ -463,6 +571,172 @@ final class SessionImageStore {
         return lastSourceSkip
     }
 
+    /// Bitrate budget for a stored clip, in bytes per second of video (~1.6 Mbps).
+    ///
+    /// Generous for a watermark and roughly a third of what the 960x540 preset picks on its own.
+    static let targetBytesPerSecond = 200_000
+
+    /// Hard ceiling on a stored clip regardless of length.
+    static let maxTranscodedBytes = 30 * 1024 * 1024
+
+    /// How much of a YouTube video is fetched, in seconds.
+    ///
+    /// A **segment**, not the whole video, and not a length limit that rejects.
+    ///
+    /// The first link this was tested with runs 11 hours — ambient video is often livestream
+    /// length. Refusing it is unhelpful and downloading it is absurd: a watermark at 15% opacity
+    /// behind text is a *loop*, and two minutes of one is indistinguishable from eleven hours of
+    /// it. Bounding the fetch also bounds the store, which matters because nothing here is ever
+    /// deleted.
+    ///
+    /// 🔴 The trim is always *reported* on the card. Silently keeping part of someone's content is
+    /// the same sin as silently dropping it — which is the bug this session already fixed once.
+    static let youTubeLoopSeconds = 120
+
+    /// Locate a command-line tool.
+    ///
+    /// 🔴 An app launched from Finder inherits a bare `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) —
+    /// NOT the shell's. `yt-dlp` lives somewhere like `/opt/homebrew/bin` or an Anaconda prefix, so
+    /// a plain `Process` with `launchPath: "yt-dlp"` works in every terminal test and then fails
+    /// only in the installed app. Known locations are checked first, then a **login** shell is
+    /// asked, which is the only thing that sees the user's real profile.
+    private static func resolveTool(_ name: String) -> URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let candidates = [
+            "/opt/homebrew/bin", "/usr/local/bin", "/opt/anaconda3/bin",
+            "\(home)/.local/bin", "\(home)/anaconda3/bin", "/usr/bin", "/bin",
+        ]
+        for dir in candidates {
+            let url = URL(fileURLWithPath: dir).appendingPathComponent(name)
+            if FileManager.default.isExecutableFile(atPath: url.path) { return url }
+        }
+
+        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        let (status, out) = run(URL(fileURLWithPath: shell), ["-lc", "command -v \(name)"])
+        let path = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if status == 0, !path.isEmpty, FileManager.default.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return nil
+    }
+
+    /// Run a tool, returning its exit status and combined output.
+    @discardableResult
+    private static func run(_ tool: URL, _ arguments: [String]) -> (Int32, String) {
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return (-1, error.localizedDescription) }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    /// Fetch a YouTube video to a local clip, then hand it to the normal transcode.
+    ///
+    /// A **video-only** stream is requested, so there is no audio track to strip and the download
+    /// is roughly half the bytes.
+    private func fetchYouTube(
+        videoID: String, link: String, attachment: UUID, to destination: URL, noteKey: String
+    ) {
+        DispatchQueue.global(qos: .utility).async {
+            guard let ytdlp = Self.resolveTool("yt-dlp") else {
+                self.finishFetch(attachment, noteKey,
+                                 "yt-dlp isn't installed — run `brew install yt-dlp`")
+                return
+            }
+
+            let workDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ghostty-yt-\(attachment.uuidString)")
+            try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+
+            var arguments = [
+                "--no-playlist", "--no-warnings", "--no-progress", "--no-update",
+                // Fetch only the opening slice; `--print` with `--no-simulate` reports the FULL
+                // duration in the same call, so the card can say what was trimmed.
+                "--download-sections", "*0-\(Self.youTubeLoopSeconds)",
+                "--force-keyframes-at-cuts",
+                "--no-simulate", "--print", "GHOSTTY_DURATION=%(duration)s",
+                "-f", "bv*[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720][ext=mp4]/b[height<=720]",
+                "-o", workDir.appendingPathComponent("clip.%(ext)s").path,
+                link,
+            ]
+            if let ffmpeg = Self.resolveTool("ffmpeg") {
+                // Lets yt-dlp remux to mp4; AVFoundation cannot open a .webm at all.
+                arguments.insert(contentsOf:
+                    ["--ffmpeg-location", ffmpeg.deletingLastPathComponent().path], at: 0)
+                arguments.insert(contentsOf: ["--remux-video", "mp4"], at: 0)
+            }
+
+            let (status, output) = Self.run(ytdlp, arguments)
+            let downloaded = (try? FileManager.default.contentsOfDirectory(
+                at: workDir, includingPropertiesForKeys: nil))?.first
+
+            guard let downloaded else {
+                try? FileManager.default.removeItem(at: workDir)
+                _ = status
+                self.finishFetch(
+                    attachment, noteKey,
+                    Self.firstMeaningfulLine(output) ?? "yt-dlp could not fetch that video.")
+                return
+            }
+
+            // Say so when only part of the video was taken.
+            let full = Self.parseDuration(output)
+            let trimmed: String? = (full ?? 0) > Double(Self.youTubeLoopSeconds) + 1
+                ? "Looping the first \(Self.youTubeLoopSeconds / 60) minutes of a \(Self.humanDuration(full!)) video."
+                : nil
+
+            DispatchQueue.main.async {
+                self.preparingLabel[attachment] = "PREPARING…"
+                if let trimmed { self.lastSourceSkip = .copyFailed(trimmed) }
+                // Reuse the normal path: downscale, drop audio, clean up the working directory.
+                self.transcodeVideo(
+                    downloaded, to: destination, id: attachment,
+                    noteKey: noteKey, cleanUp: workDir)
+            }
+        }
+    }
+
+    /// Report a fetch that never produced a clip. The attachment keeps its poster.
+    private func finishFetch(_ attachment: UUID, _ noteKey: String, _ reason: String) {
+        DispatchQueue.main.async {
+            self.clearPreparing(attachment)
+            self.lastSourceSkip = .copyFailed(reason)
+            Self.logger.error("youtube fetch failed: \(reason, privacy: .public)")
+            NotificationCenter.default.post(name: .sessionMediaReady, object: noteKey)
+        }
+    }
+
+    private static func parseDuration(_ output: String) -> Double? {
+        for line in output.split(separator: "\n") where line.hasPrefix("GHOSTTY_DURATION=") {
+            return Double(line.dropFirst("GHOSTTY_DURATION=".count).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
+    private static func humanDuration(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let h = total / 3600, m = (total % 3600) / 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
+
+    /// yt-dlp is chatty; surface the line that actually says what went wrong.
+    private static func firstMeaningfulLine(_ output: String) -> String? {
+        for line in output.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else { continue }
+            if text.hasPrefix("ERROR:") || text.contains("Video unavailable")
+                || text.contains("Private video") || text.contains("Sign in") {
+                return String(text.replacingOccurrences(of: "ERROR: ", with: "").prefix(140))
+            }
+        }
+        return nil
+    }
+
     /// Re-encode a video into the store at a size worth showing behind text, with no audio track.
     ///
     /// Audio is dropped by rebuilding the asset as a composition holding only the video track —
@@ -479,7 +753,7 @@ final class SessionImageStore {
 
         func finish(_ ok: Bool, _ why: String?) {
             DispatchQueue.main.async {
-                self.preparing.remove(id)
+                self.clearPreparing(id)
                 if let temporary { try? FileManager.default.removeItem(at: temporary) }
                 if ok {
                     NotificationCenter.default.post(name: .sessionMediaReady, object: noteKey)
@@ -520,6 +794,20 @@ final class SessionImageStore {
 
         session.outputURL = destination
         session.outputFileType = .mp4
+
+        // 🔴 Bound the OUTPUT SIZE, not just the resolution.
+        //
+        // A preset picks dimensions but not bitrate: 960x540 came out at ~4.5 Mbps, so a two-minute
+        // clip landed at 68 MB — for a picture shown at 15% opacity behind text, where the detail
+        // is invisible. `fileLengthLimit` makes the exporter lower the bitrate until it fits, which
+        // is the only bitrate control `AVAssetExportSession` exposes.
+        //
+        // Scaled by duration so a long loop is not starved and a short one is not bloated, and
+        // capped, because nothing in this store is ever deleted.
+        let seconds = max(1.0, CMTimeGetSeconds(asset.duration))
+        let perSecond = Int64(Self.targetBytesPerSecond)
+        session.fileLengthLimit = min(Int64(Self.maxTranscodedBytes), Int64(seconds) * perSecond)
+
         session.exportAsynchronously {
             switch session.status {
             case .completed:

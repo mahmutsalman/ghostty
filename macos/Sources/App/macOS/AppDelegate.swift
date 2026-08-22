@@ -225,6 +225,9 @@ class AppDelegate: NSObject,
         // VS Code extension and ThinkCanvas).
         StreamColorBridge.shared.start()
 
+        // SPIKE (throwaway): per-surface background image watcher.
+        spikeStart()
+
         // Start our update checker.
         updateController.startUpdater()
 
@@ -986,6 +989,119 @@ class AppDelegate: NSObject,
 
     @IBAction func toggleQuickTerminal(_ sender: Any) {
         quickController.toggle()
+    }
+
+    // MARK: - SPIKE (throwaway, branch spike/session-image)
+    //
+    // Proves ghostty_surface_update_config hot-loads a per-surface background image.
+    // Driven by a TRIGGER FILE rather than a menu item / keystroke, because this machine runs
+    // three processes all named "ghostty" and System Events' `whose unix id is N` silently
+    // resolves to the WRONG one -- a mis-aimed click can land in a live session.
+    //
+    // Trigger file: <scratch>/spike-trigger, one directive per line:
+    //     <windowIndex|all> <a|b|none>
+    // e.g.  "0 a"  then  "0 b"  then  "0 none"
+
+    private static let spikeDir =
+        "/private/tmp/claude-501/-Users-mahmutsalman/afac5fd5-64de-4bcd-aabe-4ef09296efba/scratchpad"
+    private var spikeTimer: Timer?
+    private var spikeLastTrigger: String = ""
+
+    func spikeStart() {
+        Ghostty.logger.warning("SPIKE: watcher started, pid=\(ProcessInfo.processInfo.processIdentifier)")
+        spikeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.spikeTick()
+        }
+    }
+
+    private func spikeTick() {
+        let path = "\(Self.spikeDir)/spike-trigger"
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        guard text != spikeLastTrigger else { return }
+        spikeLastTrigger = text
+
+        // Terminal windows in visual tab order, same walk the Project Overview uses.
+        var windows: [NSWindow] = []
+        var seen = Set<ObjectIdentifier>()
+        for window in NSApp.windows {
+            guard window.windowController is TerminalController else { continue }
+            for tab in window.tabGroup?.windows ?? [window] {
+                guard tab.windowController is TerminalController else { continue }
+                if seen.insert(ObjectIdentifier(tab)).inserted { windows.append(tab) }
+            }
+        }
+
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: " ").map(String.init)
+
+            // "newtab" opens another tab in THIS process, so per-tab isolation can be tested
+            // without any keystroke automation (three processes here are named "ghostty").
+            if parts.first == "newtab" {
+                newTab(nil)
+                continue
+            }
+
+            guard parts.count == 2 else { continue }
+            let targets: [NSWindow]
+            if parts[0] == "all" {
+                targets = windows
+            } else if let i = Int(parts[0]), i >= 0, i < windows.count {
+                targets = [windows[i]]
+            } else {
+                Ghostty.logger.warning("SPIKE: bad index \(parts[0], privacy: .public) (have \(windows.count) windows)")
+                continue
+            }
+
+            let image: String?
+            switch parts[1] {
+            case "a": image = "\(Self.spikeDir)/spike-a.png"
+            case "b": image = "\(Self.spikeDir)/spike-b.png"
+            default:  image = nil
+            }
+
+            for window in targets {
+                spikeApply(image: image, to: window)
+            }
+        }
+    }
+
+    private func spikeApply(image: String?, to window: NSWindow) {
+        guard let controller = window.windowController as? BaseTerminalController else { return }
+
+        let overlayPath = "\(Self.spikeDir)/spike-overlay-\(abs(ObjectIdentifier(window).hashValue)).ghostty"
+        var body = ""
+        if let image {
+            body = """
+                background-image = \(image)
+                background-image-opacity = 0.15
+                background-image-fit = cover
+                background-image-position = center
+
+                """
+        }
+        do {
+            try body.write(toFile: overlayPath, atomically: true, encoding: .utf8)
+        } catch {
+            Ghostty.logger.error("SPIKE: overlay write failed: \(error, privacy: .public)")
+            return
+        }
+
+        let configObj = Ghostty.Config(at: nil, overlay: overlayPath, finalize: true)
+        guard let cfg = configObj.config else {
+            Ghostty.logger.error("SPIKE: config load failed")
+            return
+        }
+
+        var applied = 0
+        withExtendedLifetime(configObj) {
+            for view in controller.surfaceTree {
+                guard let s = view.surface else { continue }
+                ghostty_surface_update_config(s, cfg)
+                applied += 1
+            }
+        }
+        Ghostty.logger.warning(
+            "SPIKE applied image=\(image ?? "none", privacy: .public) surfaces=\(applied) title=\(window.title, privacy: .public)")
     }
 
     /// Custom fork (Slice 6): show the Project Overview grid.

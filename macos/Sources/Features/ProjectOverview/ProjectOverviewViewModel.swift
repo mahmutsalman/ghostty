@@ -296,7 +296,9 @@ final class ProjectOverviewViewModel: ObservableObject {
             return
         }
 
-        pasteError = nil
+        // A motion clip whose original could not be kept still becomes an attachment -- it just
+        // shows as a still. Say why, rather than leaving a VIDEO badge on something that never moves.
+        pasteError = SessionImageStore.shared.takeLastSourceSkip()?.message
         store.addAttachment(attachment, for: card.noteKey)
         noteAttachments[card.noteKey, default: []].append(attachment)
         activeAttachmentIDs[card.noteKey] = attachment.id
@@ -318,11 +320,12 @@ final class ProjectOverviewViewModel: ObservableObject {
         }
 
         guard let added else {
-            pasteError = "Couldn't read that file"
+            pasteError = SessionImageStore.shared.takeLastSourceSkip()?.message
+                ?? "Couldn't read that file"
             NSSound.beep()
             return
         }
-        pasteError = nil
+        pasteError = SessionImageStore.shared.takeLastSourceSkip()?.message
         // Make the last one active, matching what paste does: you added it to look at it.
         activeAttachmentIDs[card.noteKey] = added.id
         store.setActiveAttachment(added.id, for: card.noteKey)

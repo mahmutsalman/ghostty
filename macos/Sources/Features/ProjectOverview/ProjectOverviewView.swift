@@ -106,9 +106,18 @@ struct ProjectOverviewView: View {
 
             Spacer()
 
-            Text("⌘V paste · ⌥←→ switch image · ⌫ remove · esc to close")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+            // A paste that half-worked (a clip too large to keep, an unreadable file) reports here.
+            // It used to fail silently, which left a VIDEO badge on something that never moved.
+            if let pasteError = viewModel.pasteError {
+                Label(pasteError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+            } else {
+                Text("⌘V paste · ⌥←→ switch image · ⌫ remove · esc to close")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.horizontal, 20)
         // Leave room for the traffic lights: the titlebar is transparent and the title hidden, so

@@ -111,11 +111,38 @@ final class SessionBackgroundController {
 
         let noteKey = SessionKey.resolve(for: window)
         let note = ProjectNoteStore.shared.note(for: noteKey)
-        let imagePath = note.activeAttachment.map { SessionImageStore.shared.url(for: $0).path }
+        let active = note.activeAttachment
 
-        guard force || imagePath != window.lastAppliedSessionImagePath else { return }
+        // A GIF or video takes a different route entirely. Ghostty's background-image renderer
+        // decodes PNG and JPEG only, so motion is played by an AppKit layer slipped *under* the
+        // terminal surface (see `SessionMotionView`), and this surface is asked to draw its
+        // background translucent so that layer shows through beneath the glyphs.
+        let motionURL = active.flatMap { SessionImageStore.shared.motionURL(for: $0) }
+        let motionKind = active?.motion
 
-        guard let overlayPath = writeOverlay(imagePath: imagePath, noteKey: noteKey) else { return }
+        // The still is still resolved for the non-motion case, and as the fallback when a motion
+        // file has gone missing.
+        let imagePath = motionURL == nil
+            ? active.map { SessionImageStore.shared.url(for: $0).path }
+            : nil
+
+        // Memo key covers both routes, so switching between a still and a GIF always re-applies.
+        let memo = motionURL?.path ?? imagePath
+        guard force || memo != window.lastAppliedSessionImagePath else { return }
+
+        if let motionURL, let motionKind {
+            if !SessionMotionView.install(in: window, url: motionURL, kind: motionKind) {
+                Self.logger.warning("could not install the motion layer; falling back to the still")
+            }
+        } else {
+            SessionMotionView.remove(from: window)
+        }
+
+        guard let overlayPath = writeOverlay(
+            imagePath: imagePath,
+            translucentFor: motionURL != nil,
+            noteKey: noteKey)
+        else { return }
         guard let appDelegate = NSApp.delegate as? AppDelegate,
               let config = appDelegate.ghostty.surfaceConfig(overlay: overlayPath),
               let cfg = config.config
@@ -135,9 +162,9 @@ final class SessionBackgroundController {
             }
         }
 
-        window.lastAppliedSessionImagePath = imagePath
+        window.lastAppliedSessionImagePath = memo
         Self.logger.debug(
-            "session image applied surfaces=\(applied) image=\(imagePath ?? "none", privacy: .public)")
+            "session image applied surfaces=\(applied) media=\(memo ?? "none", privacy: .public) motion=\(motionURL != nil)")
     }
 
     /// Step this tab's session to its next/previous image, from inside the terminal — no need to
@@ -174,7 +201,7 @@ final class SessionBackgroundController {
     /// With no image the file is written **empty**, which leaves `background-image` at its default
     /// of null. The renderer's `prepBackgroundImage` then unloads the texture, so "no image" is a
     /// real clear rather than a stale picture.
-    private func writeOverlay(imagePath: String?, noteKey: String) -> String? {
+    private func writeOverlay(imagePath: String?, translucentFor motion: Bool, noteKey: String) -> String? {
         let dir = SessionImageStore.surfaceConfigURL
         // Keys are now "project:/Users/..." or "tab:<uuid>", which contain characters that cannot
         // go in a filename. Hash to a stable, safe name; the file is regenerated anyway so the name
@@ -183,7 +210,19 @@ final class SessionBackgroundController {
         let url = dir.appendingPathComponent("session-\(safe).ghostty")
 
         var body = ""
-        if let imagePath {
+        if motion {
+            // Ask *this surface only* to draw its background slightly see-through, so the motion
+            // layer underneath reads through it. The complement of the still watermark's opacity,
+            // so a GIF lands at the same visual strength as a still: 0.15 image → 0.85 background.
+            //
+            // ⚠️ Per-surface, never app-wide. `background-opacity` in the main config also makes the
+            // *window* non-opaque, which would show the desktop through every tab; going through
+            // the per-tab overlay leaves the app config — and the opaque glass layer beneath — alone.
+            body = """
+                background-opacity = \(1.0 - opacity)
+
+                """
+        } else if let imagePath {
             body = """
                 background-image = \(imagePath)
                 background-image-opacity = \(opacity)

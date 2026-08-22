@@ -236,6 +236,10 @@ class TerminalWindow: NSWindow {
     override func becomeMain() {
         super.becomeMain()
 
+        // Custom fork: a session GIF/video only animates in the focused window. Ten background tabs
+        // each running a decoder is a real battery cost in a terminal that stays open all day.
+        SessionMotionView.setActive(true, in: self)
+
         // Its possible we miss the accessory titlebar call so we check again
         // whenever the window becomes main. Both of these are idempotent.
         if tabBarView != nil {
@@ -262,6 +266,9 @@ class TerminalWindow: NSWindow {
 
     override func resignMain() {
         super.resignMain()
+
+        // Custom fork: stop this window's session animation while it is not the focused window.
+        SessionMotionView.setActive(false, in: self)
         viewModel.isMainWindow = false
     }
 

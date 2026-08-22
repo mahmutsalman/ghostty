@@ -48,10 +48,14 @@ final class SessionImageStore {
     /// Largest original GIF/video copied into the store, in bytes.
     ///
     /// Above this the still frame is kept and the source is dropped. The cap exists because of the
-    /// never-delete rule (ADR-0004): a copied file is here forever, so a dragged 800 MB screen
-    /// recording would quietly consume the disk with no way for the app to reclaim it. 64 MB holds
-    /// any reasonable reaction GIF or short clip.
-    static let maxSourceBytes = 64 * 1024 * 1024
+    /// never-delete rule (ADR-0004): a copied file is here forever, so a dragged screen recording
+    /// would quietly consume the disk with no way for the app to reclaim it.
+    ///
+    /// 🔴 It was 64 MB and that was too low: a phone video hit it, the attachment silently became a
+    /// still wearing a VIDEO badge, and there was no way to tell from the UI why it would not play.
+    /// Raised, and — more importantly — exceeding it is now *reported* rather than swallowed. A cap
+    /// that fails silently is worse than no cap.
+    static let maxSourceBytes = 512 * 1024 * 1024
 
     /// File extensions treated as motion. Everything else falls through to the still-image path.
     static let motionExtensions: [String: ProjectAttachment.Motion] = [
@@ -390,12 +394,61 @@ final class SessionImageStore {
             sourceRelativePath: sourceRelative)
     }
 
+    /// Why a motion original could not be kept, so the caller can say so instead of going quiet.
+    ///
+    /// The attachment still exists and still shows its still frame — this only explains why it
+    /// will not animate.
+    enum SourceSkip: Equatable {
+        case tooLarge(bytes: Int)
+        case unreadable(String)
+        case copyFailed(String)
+
+        var message: String {
+            switch self {
+            case .tooLarge(let bytes):
+                let mb = bytes / (1024 * 1024)
+                return "That clip is \(mb) MB — too big to keep, so it shows as a still."
+            case .unreadable(let why):
+                return "Couldn't read that file (\(why)), so it shows as a still."
+            case .copyFailed(let why):
+                return "Couldn't store that clip (\(why)), so it shows as a still."
+            }
+        }
+    }
+
+    /// Set by the last ingest when a motion original was skipped. Read once, then cleared.
+    private(set) var lastSourceSkip: SourceSkip?
+
+    func takeLastSourceSkip() -> SourceSkip? {
+        defer { lastSourceSkip = nil }
+        return lastSourceSkip
+    }
+
     /// Copy the original GIF/video next to the still. Returns nil when it was skipped.
     private func copySource(_ url: URL, id: UUID, noteKey: String, dir: URL) -> String? {
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
-        guard size > 0, size <= Self.maxSourceBytes else {
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        } catch {
+            // Previously this collapsed to `?? 0` and then tripped the `size > 0` guard, so an
+            // unreadable file was indistinguishable from an oversized one -- and neither was
+            // reported anywhere.
+            Self.logger.error(
+                "cannot stat \(url.lastPathComponent, privacy: .public): \(error, privacy: .public)")
+            lastSourceSkip = .unreadable(error.localizedDescription)
+            return nil
+        }
+
+        let size = attributes[.size] as? Int ?? 0
+        guard size <= Self.maxSourceBytes else {
             Self.logger.warning(
-                "not copying \(url.lastPathComponent, privacy: .public): \(size) bytes exceeds the cap; keeping the still frame only")
+                "not copying \(url.lastPathComponent, privacy: .public): \(size) bytes exceeds the \(Self.maxSourceBytes) byte cap")
+            lastSourceSkip = .tooLarge(bytes: size)
+            return nil
+        }
+        guard size > 0 else {
+            Self.logger.warning("not copying \(url.lastPathComponent, privacy: .public): zero bytes")
+            lastSourceSkip = .unreadable("the file is empty")
             return nil
         }
 
@@ -411,6 +464,7 @@ final class SessionImageStore {
             return relative
         } catch {
             Self.logger.warning("failed copying motion source: \(error, privacy: .public)")
+            lastSourceSkip = .copyFailed(error.localizedDescription)
             return nil
         }
     }

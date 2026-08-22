@@ -181,6 +181,13 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
         // window gets a fresh id on relaunch and the note orphans.
         if let projectNoteID = state.projectNoteID {
             (window as? TerminalWindow)?.projectNoteID = projectNoteID
+            // Custom fork (Slice 5): the restored tab now knows which session it is, so it can
+            // get its watermark back. Next tick, once the surfaces exist.
+            if let terminalWindow = window as? TerminalWindow {
+                DispatchQueue.main.async {
+                    SessionBackgroundController.shared.apply(to: terminalWindow, force: true)
+                }
+            }
         }
 
         // Setup our restored state on the controller

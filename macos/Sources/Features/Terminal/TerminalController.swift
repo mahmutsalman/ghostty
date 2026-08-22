@@ -169,6 +169,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     // MARK: Base Controller Overrides
 
     override func surfaceTreeDidChange(from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
+        // Custom fork (Slice 5): a new split is a brand-new surface that has never received the
+        // tab's session image, so force past the memo -- the window's path is already "applied".
+        applySessionBackgroundSoon()
         super.surfaceTreeDidChange(from: from, to: to)
 
         // Whenever our surface tree changes in any way (new split, close split, etc.)
@@ -1062,6 +1065,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     override func windowWillLoad() {
         // We do NOT want to cascade because we handle this manually from the manager.
         shouldCascadeWindows = false
+    }
+
+    /// Custom fork (Slice 5): give a freshly created tab its session-image watermark.
+    private func applySessionBackgroundSoon(force: Bool = true) {
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.window as? TerminalWindow else { return }
+            SessionBackgroundController.shared.apply(to: window, force: force)
+        }
     }
 
     override func windowDidLoad() {

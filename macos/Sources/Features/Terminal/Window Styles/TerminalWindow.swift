@@ -67,6 +67,15 @@ class TerminalWindow: NSWindow {
     /// Generated once per tab and carried through window restoration, so notes survive a quit.
     var projectNoteID: UUID = UUID()
 
+    /// Custom fork (Slice 5): the session image path last pushed to this tab's surfaces, so
+    /// `SessionBackgroundController.apply(to:)` can skip a no-op.
+    ///
+    /// ⚠️ Not a cosmetic optimisation. Applying re-reads, re-decodes and re-uploads the image to
+    /// the GPU every single time — the renderer's change detection compares slice *pointers*, not
+    /// contents, so it can never tell that nothing moved. Without this memo, every tab switch
+    /// would pay a full texture upload.
+    var lastAppliedSessionImagePath: String?
+
     /// The color assigned to this window's tab. Setting this updates the tab color indicator
     /// and marks the window's restorable state as dirty.
     var tabColor: TerminalTabColor = .none {
@@ -242,6 +251,12 @@ class TerminalWindow: NSWindow {
         DispatchQueue.main.async { [weak self] in
             self?.updateTabColors()
             self?.updateSurfaceTint()
+
+            // Custom fork (Slice 5): re-assert this tab's session-image watermark. Normally a
+            // no-op — the controller memoizes on the image path — but it is what recovers the
+            // watermark after anything else has pushed a config at these surfaces.
+            guard let self else { return }
+            SessionBackgroundController.shared.apply(to: self)
         }
     }
 

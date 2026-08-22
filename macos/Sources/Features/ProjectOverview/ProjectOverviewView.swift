@@ -32,9 +32,15 @@ struct ProjectOverviewView: View {
                                     note: viewModel.noteBinding(for: card),
                                     isSelected: viewModel.selection == card.id,
                                     focus: $focusedCard,
-                                    onActivate: { viewModel.jump(to: card) })
+                                    attachments: viewModel.attachments(for: card),
+                                    activeAttachment: viewModel.activeAttachment(for: card),
+                                    onActivate: { viewModel.jump(to: card) },
+                                    onSelect: { viewModel.selection = card.id },
+                                    onPick: { viewModel.setActive($0, for: card) },
+                                    onRemove: { viewModel.removeImage($0, from: card) },
+                                    onReveal: { viewModel.revealInFinder($0) },
+                                    onDropImage: { viewModel.addImage($0, to: card) })
                                     .id(card.id)
-                                    .onTapGesture { viewModel.selection = card.id }
                             }
                         }
                         .padding(24)

@@ -26,6 +26,35 @@ final class ProjectOverviewWindow: NSWindow {
         super.keyDown(with: event)
     }
 
+    /// ⌘V attaches the clipboard image to the selected card.
+    ///
+    /// 🔴 Intercepted here, at the window's key-equivalent stage, and **not** as a `case .v` in
+    /// `handle(_:)` nor as a `paste(_:)` responder method. Both of those were tried and neither
+    /// fires:
+    ///
+    ///   * `keyDown` never sees a command-modified key — AppKit routes those through
+    ///     `performKeyEquivalent` and beeps if nobody claims them.
+    ///   * `paste(_:)` on the window is never reached, because `MainMenu.xib` binds `paste:` to
+    ///     First Responder and menu validation resolves against a SwiftUI responder inside the
+    ///     `NSHostingView`, which answers "disabled". A disabled menu item swallows the shortcut
+    ///     before the window ever gets a look.
+    ///
+    /// Returning `false` while a note editor is first responder is what keeps ⌘V pasting **text**
+    /// into a focused note: the event carries on to the normal machinery, where `NSTextView`
+    /// handles it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+            guard !isEditingNote,
+                  let viewModel = ProjectOverviewController.shared.viewModel,
+                  viewModel.selection != nil
+            else { return super.performKeyEquivalent(with: event) }
+            viewModel.pasteImageIntoSelection()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     /// True when the caret is in a note editor, in which case arrows and Return belong to the text.
     private var isEditingNote: Bool {
         firstResponder is NSTextView
@@ -44,6 +73,13 @@ final class ProjectOverviewWindow: NSWindow {
             // Return, which must stay a newline — belongs to the editor.
             guard command, key == .return || key == .enter else { return false }
             viewModel.activateFocusedNote()
+            return true
+        }
+
+        // ⌥←/⌥→ steps through the selected session's images. Plain arrows still move the card
+        // selection, so there is no conflict.
+        if event.modifierFlags.contains(.option), key == .leftArrow || key == .rightArrow {
+            viewModel.cycleActiveImage(by: key == .rightArrow ? 1 : -1)
             return true
         }
 

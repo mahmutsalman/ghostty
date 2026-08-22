@@ -108,6 +108,50 @@ final class ProjectNoteStore {
         scheduleFlush()
     }
 
+    // MARK: - Attachments
+
+    /// Attach an image to a session and (by default) make it the one on screen.
+    ///
+    /// Flushed immediately rather than debounced: pasting a screenshot is rare and the write is
+    /// tiny, so there is no reason to leave a 600ms window between "I pasted it" and "it is safe".
+    func addAttachment(_ attachment: ProjectAttachment, for key: String, makeActive: Bool = true) {
+        var note = document.notes[key] ?? ProjectNote()
+        note.attachments.append(attachment)
+        if makeActive { note.activeAttachmentID = attachment.id }
+        note.updatedAt = Date()
+        document.notes[key] = note
+        dirtyKeys.insert(key)
+        flushNow()
+    }
+
+    /// Choose which attachment a session shows. `nil` shows nothing.
+    func setActiveAttachment(_ id: UUID?, for key: String) {
+        var note = document.notes[key] ?? ProjectNote()
+        guard note.activeAttachmentID != id else { return }
+        note.activeAttachmentID = id
+        note.updatedAt = Date()
+        document.notes[key] = note
+        dirtyKeys.insert(key)
+        flushNow()
+    }
+
+    /// Detach an image from a session.
+    ///
+    /// 🔴 This removes the JSON entry only. **The sidecar file is deliberately left on disk** — see
+    /// ADR-0004. The user prunes images in Finder, where the Trash makes it undoable.
+    func removeAttachment(id: UUID, for key: String) {
+        guard var note = document.notes[key] else { return }
+        guard let index = note.attachments.firstIndex(where: { $0.id == id }) else { return }
+        note.attachments.remove(at: index)
+        if note.activeAttachmentID == id {
+            note.activeAttachmentID = note.attachments.first?.id
+        }
+        note.updatedAt = Date()
+        document.notes[key] = note
+        dirtyKeys.insert(key)
+        flushNow()
+    }
+
     private func scheduleFlush() {
         flushWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.flush() }

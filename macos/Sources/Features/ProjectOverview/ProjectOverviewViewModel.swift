@@ -43,6 +43,17 @@ final class ProjectOverviewViewModel: ObservableObject {
     /// Two tabs open on the same project share a key, so editing one card updates the other live.
     @Published var noteTexts: [String: String] = [:]
 
+    /// Live attachment lists, keyed the same way the store keys them. Mirrors `noteTexts`, and for
+    /// the same reason: the store is not observable, so SwiftUI needs a published value.
+    @Published var noteAttachments: [String: [ProjectAttachment]] = [:]
+
+    /// Which attachment each session is currently showing.
+    @Published var activeAttachmentIDs: [String: UUID] = [:]
+
+    /// Set briefly when a paste finds no image on the pasteboard, so the card can say so. A silent
+    /// no-op would read as "the feature is broken".
+    @Published var pasteError: String?
+
     /// The card the arrow keys are pointing at.
     @Published var selection: UUID?
 
@@ -91,6 +102,17 @@ final class ProjectOverviewViewModel: ObservableObject {
         noteTexts = cards.reduce(into: [:]) { result, card in
             result[card.noteKey] = store.note(for: card.noteKey).text
         }
+        noteAttachments = cards.reduce(into: [:]) { result, card in
+            result[card.noteKey] = store.note(for: card.noteKey).attachments
+        }
+        activeAttachmentIDs = cards.reduce(into: [:]) { result, card in
+            // Read through `activeAttachment` rather than the raw id, so a dangling id resolves to
+            // the fallback image instead of showing an empty card.
+            if let active = store.note(for: card.noteKey).activeAttachment {
+                result[card.noteKey] = active.id
+            }
+        }
+        pasteError = nil
 
         focusedCard = nil
         // Keep the previous selection if that tab is still open, so reopening the overview doesn't
@@ -163,6 +185,88 @@ final class ProjectOverviewViewModel: ObservableObject {
                 self.noteTexts[key] = text
                 self.store.setNoteText(text, for: key)
             })
+    }
+
+    // MARK: - Session images
+
+    func attachments(for card: ProjectCard) -> [ProjectAttachment] {
+        noteAttachments[card.noteKey] ?? []
+    }
+
+    func activeAttachment(for card: ProjectCard) -> ProjectAttachment? {
+        let list = attachments(for: card)
+        if let id = activeAttachmentIDs[card.noteKey],
+           let match = list.first(where: { $0.id == id }) {
+            return match
+        }
+        return list.first
+    }
+
+    /// Paste whatever image is on the clipboard onto the selected card.
+    ///
+    /// Called from `ProjectOverviewWindow.paste(_:)`, which only reaches us when a note editor is
+    /// *not* first responder — so ⌘V into a focused note still pastes text.
+    func pasteImageIntoSelection() {
+        guard let card = cards.first(where: { $0.id == selection }) else { return }
+        guard let attachment = SessionImageStore.shared.ingest(
+            from: NSPasteboard.general, noteKey: card.noteKey)
+        else {
+            pasteError = "No image on the clipboard"
+            NSSound.beep()
+            return
+        }
+
+        pasteError = nil
+        store.addAttachment(attachment, for: card.noteKey)
+        noteAttachments[card.noteKey, default: []].append(attachment)
+        activeAttachmentIDs[card.noteKey] = attachment.id
+        SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
+    }
+
+    /// Ingest an image dropped onto a card.
+    func addImage(_ image: NSImage, to card: ProjectCard) {
+        guard let attachment = SessionImageStore.shared.ingest(image: image, noteKey: card.noteKey)
+        else { return }
+        store.addAttachment(attachment, for: card.noteKey)
+        noteAttachments[card.noteKey, default: []].append(attachment)
+        activeAttachmentIDs[card.noteKey] = attachment.id
+        SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
+    }
+
+    /// Make one of a session's images the one on screen.
+    func setActive(_ attachment: ProjectAttachment, for card: ProjectCard) {
+        activeAttachmentIDs[card.noteKey] = attachment.id
+        store.setActiveAttachment(attachment.id, for: card.noteKey)
+        SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
+    }
+
+    /// Step through a session's images. Wraps, because a short strip you are cycling by keyboard is
+    /// the one case where wrapping reads as convenience rather than as a bug.
+    func cycleActiveImage(by offset: Int) {
+        guard let card = cards.first(where: { $0.id == selection }) else { return }
+        let list = attachments(for: card)
+        guard list.count > 1 else { return }
+        let current = list.firstIndex { $0.id == activeAttachment(for: card)?.id } ?? 0
+        let next = ((current + offset) % list.count + list.count) % list.count
+        setActive(list[next], for: card)
+    }
+
+    /// Detach an image from a session.
+    ///
+    /// 🔴 Removes the entry only. The file stays on disk, on purpose — see ADR-0004.
+    func removeImage(_ attachment: ProjectAttachment, from card: ProjectCard) {
+        store.removeAttachment(id: attachment.id, for: card.noteKey)
+        noteAttachments[card.noteKey]?.removeAll { $0.id == attachment.id }
+        if activeAttachmentIDs[card.noteKey] == attachment.id {
+            activeAttachmentIDs[card.noteKey] = noteAttachments[card.noteKey]?.first?.id
+        }
+        SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
+    }
+
+    /// Show an image in Finder, which is where pruning is meant to happen.
+    func revealInFinder(_ attachment: ProjectAttachment) {
+        let url = SessionImageStore.shared.url(for: attachment)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     // MARK: - Activation

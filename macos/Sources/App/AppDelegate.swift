@@ -234,6 +234,10 @@ class AppDelegate: NSObject,
         // VS Code extension and ThinkCanvas).
         StreamColorBridge.shared.start()
 
+        // Custom fork (Slice 5): re-assert per-tab session-image watermarks after an app-level
+        // config reload, which pushes the app config to every surface and wipes them.
+        SessionBackgroundController.shared.start()
+
         // Start our update checker.
         updateController.startUpdater()
 

@@ -1,69 +1,69 @@
-# Status — Ghostty Custom Fork
+# Status — Ghostty Kinesin (custom fork)
 
 **Last updated**: 2026-08-22
-**Current phase**: Session images — built and verified. Production install is the only step left.
+**State**: shipped and in daily use. `/Applications/Ghostty Kinesin.app` replaced the official
+Ghostty; it is Mahmut's terminal now.
 
 ---
 
-## What now works
+## What exists
 
-Each tab holds several images and shows one — as the hero of its ⌘⇧O card, and as a subtle
-watermark behind that tab's terminal text. Paste with ⌘V, switch with a click on the thumbnail
-strip or ⌥←/⌥→.
+**Session images.** Each *project* (resolved to its git root) owns a set of images; one is shown as
+the hero of its ⌘⇧O card and as a ~15% watermark behind that tab's terminal text. The workflow is
+`cd` into the project, run `claude`, and last time's images are already there — even weeks later,
+even in a brand-new tab.
 
-Verified by operating the real app, not by reading logs:
+**Identity.** Keyed by project, falling back to the tab. Home is explicitly excluded, which is what
+prevents the July bug where every un-`cd`-ed tab collided on one key. Two tabs in the same project
+deliberately share one set.
+
+**Rescue.** Sessions with no live tab appear in an "Unattached sessions" row in ⌘⇧O; clicking one
+merges it into the selected tab. Nothing is ever deleted (ADR-0004).
+
+**Packaging.** Named Ghostty Kinesin, version patched to 1.3.2, signed with a stable Developer ID
+so TCC grants survive every rebuild. `ghost-update` installs; `ghost-ship` installs, restarts and
+reopens the Claude session.
+
+## Shortcuts (all verified live, not assumed)
 
 | | |
 |---|---|
-| Paste writes sidecars + JSON | ✅ full PNG + 320px thumb, schema migrated 2→3 |
-| Image-first card, thumbnail strip | ✅ active thumbnail outlined in the project colour |
-| Watermark behind terminal text | ✅ 15%, `cover`, text fully readable |
-| Per-tab isolation | ✅ targeting one tab leaves the other visually untouched |
-| Live swap and live clear | ✅ no restart |
-| ⌥←/⌥→ cycles | ✅ card and watermark follow together |
-| Survives ⌘Q + relaunch | ✅ **only with `window-save-state = always`** — see below |
-| Old text note preserved | ✅ `"this is a test"` still there after the schema bump |
-| Nothing auto-deleted | ✅ attachment file count non-decreasing across quit |
+| `⌘⇧←` / `⌘⇧→` | previous / next tab — **added by config**, because the built-in `⌘⇧[` / `⌘⇧]` are dead on Turkish-QWERTY-PC |
+| `⌃Tab` / `⌃⇧Tab` | same, built in |
+| `⌘B` / `⌘⇧B` | previous / next image for this tab |
+| `⌘⇧O`, `⌘V` | the grid, and paste an image onto the selected card |
 
-## 🔴 window-save-state
+🔴 Two rules learned the hard way: **shortcuts must be ⌘-based menu items** (Ghostty gives Tab and
+arrows to the terminal surface before any window handler sees them — ⌥Tab was built, never fired,
+and was removed), and **never bind punctuation** on this machine's keyboard layout.
 
-Ghostty's default is `default`, which on macOS **only saves window state when the app is forcibly
-terminated**. On a normal ⌘Q nothing is saved, so every tab returns with a fresh `projectNoteID`
-and loses its image. Measured both ways on 2026-08-22.
+## Config it depends on
 
-`~/Library/Application Support/com.mitchellh.ghostty/config` was created with
-`window-save-state = always`. There was no config file before this. (The 0-byte `config.ghostty`
-sitting next to it has the wrong name and has never been read.)
+`~/Library/Application Support/com.mitchellh.ghostty/config`:
+```
+window-save-state = always      # REQUIRED: the default only saves state on a forced quit
+font-size = 16                  # stock 13 + three Cmd-+ presses
+keybind = super+shift+left=previous_tab
+keybind = super+shift+right=next_tab
+```
 
-This is what his 2026-07-20 note listed as "unverified: ⌘Q→relaunch restore of notes". It did not
-work, and now it does.
+## Risk worth acting on
 
-## Toolchain moved
+🔴 **None of this has been pushed.** `origin` (github.com/mahmutsalman/ghostty) still has only the
+old `main`; `custom/features` exists on this laptop and nowhere else. A disk failure loses every
+commit, and the app can only be rebuilt from this tree.
 
-Upstream now requires **Zig 0.16.0** (`build.zig.zon`). Installed at `~/.local/zig-0.16.0`;
-`~/.local/bin/zig` still points at 0.15.2, so build with an explicit PATH. Details in
-`CLAUDE.local.md`.
+## Not done / deferred
 
-## Next concrete action
+- The 10% project-colour wash over the terminal still competes with the watermark; not yet dialled
+  down now that images carry identity.
+- Watermark opacity/fit live in `UserDefaults` and are read on every apply, but there is no slider.
+- Voice notes: `ProjectAttachment.kind` already has `.audio` and nothing implements it.
+- VRAM never measured with many image-bearing tabs. Cap is 1600px.
+- The three pre-existing orphans show as "an older session" — they predate path recording.
 
-Run `bin/sign-and-install --install`. It is deliberately opt-in: installing quits every Ghostty —
-**which kills every running Claude Code session** — and the change of signing identity orphans all
-of `com.mitchellh.ghostty`'s TCC grants, needing a one-time re-grant of roughly a dozen
-permissions. Do it at a real stopping point, never mid-stream. `bin/live-status` first.
-
-## Open
-
-- Notarization skipped. A locally built app carries no quarantine flag so Gatekeeper never gates
-  it, but `spctl -a` reports "rejected — Unnotarized Developer ID". Cosmetic unless the app is ever
-  distributed.
-- The 10% project-colour wash over the terminal (`SurfaceTintOverlayView.tintAlpha`) now competes
-  with the watermark. Not yet dialled down — worth doing once he has lived with real screenshots.
-- Opacity/fit are stored in `UserDefaults` (`SessionImageOpacity`, `SessionImageFit`) and read on
-  every apply, but there is no UI slider yet.
-- VRAM not measured with many tabs carrying images. Cap is 1600px; watch it past six tabs.
-
-## Recent decisions
+## Decisions
 
 - ADR-0004 — the app never deletes a session image
-- ADR-0003 — per-tab background image via `ghostty_surface_update_config` (no Zig changes)
-- ADR-0002 — viewer/broadcaster active-tab colour via the ProjectTwitch file bridge
+- ADR-0003 — per-tab background image via `ghostty_surface_update_config`, no Zig changes
+- ADR-0002 — active-tab colour via the ProjectTwitch file bridge

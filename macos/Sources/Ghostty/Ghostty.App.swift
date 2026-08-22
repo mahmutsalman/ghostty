@@ -129,6 +129,21 @@ extension Ghostty {
         }
 
         /// Reload the configuration.
+        /// Custom fork: build a **surface-only** config with a per-session overlay file layered on
+        /// top, for `ghostty_surface_update_config`.
+        ///
+        /// Deliberately not stored on `self.config`, exactly like `reloadConfig(surface:)` below:
+        /// this config belongs to one surface and the surface copies what it needs, so the caller
+        /// frees it as soon as the call returns.
+        func surfaceConfig(overlay: String?) -> Config? {
+            let config = Config(at: configPath, overlay: overlay)
+            guard config.loaded else {
+                Ghostty.logger.warning("failed to build surface config overlay=\(overlay ?? "none", privacy: .public)")
+                return nil
+            }
+            return config
+        }
+
         func reloadConfig(soft: Bool = false) {
             guard let app = self.app else { return }
 

@@ -37,8 +37,8 @@ extension Ghostty {
             self.config = config
         }
 
-        convenience init(at path: String? = nil, finalize: Bool = true) {
-            self.init(config: Self.loadConfig(at: path, finalize: finalize))
+        convenience init(at path: String? = nil, overlay: String? = nil, finalize: Bool = true) {
+            self.init(config: Self.loadConfig(at: path, overlay: overlay, finalize: finalize))
         }
 
         convenience init(clone config: ghostty_config_t) {
@@ -57,7 +57,7 @@ extension Ghostty {
         /// - Parameters:
         ///   - path: An optional preferred config file path. Pass `nil` to load the default configuration files.
         ///   - finalize: Whether to finalize the configuration to populate default values.
-        static func loadConfig(at path: String?, finalize: Bool) -> ghostty_config_t? {
+        static func loadConfig(at path: String?, overlay: String? = nil, finalize: Bool) -> ghostty_config_t? {
             // Initialize the global configuration.
             guard let cfg = ghostty_config_new() else {
                 logger.critical("ghostty_config_new failed")
@@ -78,6 +78,19 @@ extension Ghostty {
             }
 
             ghostty_config_load_recursive_files(cfg)
+
+            // Custom fork: an optional per-session overlay file, loaded LAST so its keys beat the
+            // default files, the CLI args and any recursive `config-file` includes. Used to give a
+            // single tab its own `background-image` -- see SessionBackgroundController.
+            //
+            // Loading here rather than after finalize() is deliberate: finalize() applies the
+            // theme and then replays the user's steps on top, and our keys must be among those
+            // steps or a theme would clobber them.
+            //
+            // Must be an absolute path -- Config.loadFile asserts on that.
+            if let overlay {
+                ghostty_config_load_file(cfg, overlay)
+            }
 
             // TODO: we'd probably do some config loading here... for now we'd
             // have to do this synchronously. When we support config updating we can do

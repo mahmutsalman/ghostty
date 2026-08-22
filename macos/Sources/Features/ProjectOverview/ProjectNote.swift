@@ -31,7 +31,13 @@ struct ProjectNoteDocument: Codable {
     /// either `project:<git root>` or `tab:<uuid>` (see `SessionKey`). Unlike the v1→v2 change,
     /// **v3 entries are NOT dropped** — they are kept as unattached sessions and offered in the
     /// overview's rescue row, because by now they hold real images and notes.
-    static let currentVersion = 4
+    ///
+    /// v5 added motion media (`motion`, `sourceRelativePath`). Both are optional and v4 files decode
+    /// unchanged, so no entry is dropped — but the bump is still required, for the same reason v3
+    /// needed one: `flush()` re-encodes the whole document, so a v4 binary would silently strip the
+    /// new fields from every session on its next write. The `schemaVersion >` guard makes the older
+    /// build refuse to write instead.
+    static let currentVersion = 5
 
     var schemaVersion: Int = ProjectNoteDocument.currentVersion
 
@@ -126,4 +132,29 @@ struct ProjectAttachment: Codable, Identifiable {
     /// A small (320px) sidecar next to the full image. Ten cards with several images each is 30+
     /// decodes on every ⌘⇧O otherwise.
     var thumbRelativePath: String?
+
+    /// Whether this attachment came from something that moves.
+    ///
+    /// 🔴 The terminal watermark is **always** the still frame in `relativePath`, whatever this
+    /// says. Ghostty's background-image renderer decodes PNG and JPEG only —
+    /// `renderer/generic.zig:prepBackgroundImage` hands the bytes to `wuffs.png` / `wuffs.jpeg` and
+    /// logs "Unsupported file type" for anything else, and `pkg/wuffs` ships no other decoder.
+    /// Animating it would mean a new decoder in Zig plus a per-frame texture re-upload per surface.
+    ///
+    /// So motion is honoured where it is affordable (the ⌘⇧O card) and flattened where it is not
+    /// (the watermark behind your code). This field is what lets the card tell the difference.
+    enum Motion: String, Codable {
+        case gif
+        case video
+    }
+
+    /// `nil` for a still image — which is every attachment written before v5.
+    var motion: Motion?
+
+    /// The original `.gif` / `.mp4` next to the still, relative to `attachments/` like the others.
+    ///
+    /// Kept verbatim rather than transcoded, so what plays in the card is exactly what was pasted.
+    /// `nil` when the source was too large to be worth copying (see `SessionImageStore.maxSourceBytes`),
+    /// in which case the still frame is all there is and the card shows it without animating.
+    var sourceRelativePath: String?
 }

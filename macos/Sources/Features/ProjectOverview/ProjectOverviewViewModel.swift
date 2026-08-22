@@ -60,9 +60,22 @@ final class ProjectOverviewViewModel: ObservableObject {
     /// Drives the note editors' `@FocusState`. Set to a card's id to put the caret in its note.
     @Published var focusedCard: UUID?
 
-    /// The grid is two columns, so up/down move by two. Lives here because the key handling that
-    /// needs it is in AppKit, not in the view.
-    static let columnCount = 2
+    /// How many columns the grid is currently laying out.
+    ///
+    /// Published and measured rather than a constant, because up/down arrow navigation has to move
+    /// by exactly one row. It was hard-coded to 2; once the grid became responsive, a stale value
+    /// here would send the selection to a card in the wrong row on every ↓ — the kind of bug that
+    /// reads as "the arrow keys are broken" rather than as a layout constant.
+    @Published var columnCount = 3
+
+    /// Narrowest a card may be before the grid drops a column.
+    static let minimumCardWidth: CGFloat = 300
+
+    /// Columns that fit in `width`, clamped to something sane at both ends.
+    static func columns(fittingWidth width: CGFloat) -> Int {
+        let usable = width - 40   // the grid's own horizontal padding
+        return max(2, min(4, Int(usable / minimumCardWidth)))
+    }
 
     private let store = ProjectNoteStore.shared
 
@@ -278,7 +291,7 @@ final class ProjectOverviewViewModel: ObservableObject {
         guard let attachment = SessionImageStore.shared.ingest(
             from: NSPasteboard.general, noteKey: card.noteKey)
         else {
-            pasteError = "No image on the clipboard"
+            pasteError = "Nothing on the clipboard to add"
             NSSound.beep()
             return
         }
@@ -288,6 +301,46 @@ final class ProjectOverviewViewModel: ObservableObject {
         noteAttachments[card.noteKey, default: []].append(attachment)
         activeAttachmentIDs[card.noteKey] = attachment.id
         SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
+    }
+
+    /// Ingest one or more files chosen from the picker or dropped onto a card.
+    ///
+    /// Goes through `ingest(url:)` rather than decoding to an `NSImage` here, so a `.gif` or `.mp4`
+    /// keeps its motion instead of arriving as a flattened first frame.
+    func addFiles(_ urls: [URL], to card: ProjectCard) {
+        var added: ProjectAttachment?
+        for url in urls {
+            guard let attachment = SessionImageStore.shared.ingest(url: url, noteKey: card.noteKey)
+            else { continue }
+            store.addAttachment(attachment, for: card.noteKey)
+            noteAttachments[card.noteKey, default: []].append(attachment)
+            added = attachment
+        }
+
+        guard let added else {
+            pasteError = "Couldn't read that file"
+            NSSound.beep()
+            return
+        }
+        pasteError = nil
+        // Make the last one active, matching what paste does: you added it to look at it.
+        activeAttachmentIDs[card.noteKey] = added.id
+        store.setActiveAttachment(added.id, for: card.noteKey)
+        SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
+    }
+
+    /// Remove the selected card's active image, for the Delete key.
+    ///
+    /// 🔴 Drops the JSON entry only — the file stays on disk (ADR-0004). That is what makes this
+    /// safe to put on an unconfirmed keypress.
+    func removeActiveImageFromSelection() {
+        guard let card = cards.first(where: { $0.id == selection }),
+              let active = activeAttachment(for: card)
+        else {
+            NSSound.beep()
+            return
+        }
+        removeImage(active, from: card)
     }
 
     /// Ingest an image dropped onto a card.

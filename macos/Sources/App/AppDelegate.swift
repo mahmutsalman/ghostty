@@ -594,6 +594,34 @@ class AppDelegate: NSObject,
             return nil
         }
 
+        // Custom fork: ⌘⇧↩ opens the focused tab's project notes.
+        //
+        // 🔴 Intercepted here rather than left to the menu item's key equivalent, and matched on
+        // **keyCode** rather than on the character. Two separate reasons, both learned the hard way:
+        //
+        //   * The menu item carries `keyEquivalent = "\r"` + ⌘⇧ and the compiled nib was verified to
+        //     hold exactly that — yet pressing it never fired the action, while ⌘⇧O on the very same
+        //     menu does. Return is special-cased somewhere in AppKit's key-equivalent matching; a
+        //     local monitor runs before `sendEvent` and is not subject to it.
+        //   * Matching a *character* breaks under a Turkish-QWERTY-PC layout, which is what killed
+        //     the earlier ⌘⇧[ / ⌘⇧] bindings. A keyCode is the physical key and is layout-proof.
+        //
+        // The event is consumed, so the menu item never gets a second look at it and the panel
+        // cannot toggle twice off one press. The item keeps its key equivalent purely so the menu
+        // displays ⌘⇧↩ next to it.
+        //
+        // This sits *above* the `NSApp.mainWindow` guard below deliberately: with a terminal window
+        // main — which is always, in normal use — that guard returns early and nothing after it
+        // runs.
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
+           event.keyCode == 36 || event.keyCode == 76 {   // Return, or numpad Enter
+            // `localEventKeyDown` is nonisolated while the controller is `@MainActor`. Monitors do
+            // run on the main thread, but hop explicitly rather than annotate an upstream method —
+            // the diff stays additive, and a one-runloop delay on a panel toggle is invisible.
+            Task { @MainActor in SessionNotesController.shared.toggle() }
+            return nil
+        }
+
         // If we have a main window then we don't process any of the keys
         // because we let it capture and propagate.
         guard NSApp.mainWindow == nil else { return event }
@@ -1017,6 +1045,16 @@ class AppDelegate: NSObject,
     /// Custom fork (Slice 6): show the Project Overview grid.
     @IBAction func showProjectOverview(_ sender: Any?) {
         ProjectOverviewController.shared.toggle()
+    }
+
+    /// Custom fork: the focused tab's project notes, on ⌘⇧↩.
+    ///
+    /// Routed through a menu item rather than a window-level `performKeyEquivalent`, because
+    /// Ghostty hands plain and modified Return to the terminal surface before any window handler
+    /// sees it — the same reason the ⌥Tab experiment never fired. A menu key equivalent is
+    /// dispatched ahead of both.
+    @IBAction func toggleSessionNotes(_ sender: Any?) {
+        SessionNotesController.shared.toggle()
     }
 
     /// Toggles visibility of all Ghosty Terminal windows. When hidden, activates Ghostty as the frontmost application

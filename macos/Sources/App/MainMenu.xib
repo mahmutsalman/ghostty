@@ -371,6 +371,12 @@
                                     <action selector="showProjectOverview:" target="bbz-4X-AYv" id="pOv-Ac-Ov2"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Project Notes" keyEquivalent="&#13;" id="pNt-Mn-Nt1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="toggleSessionNotes:" target="bbz-4X-AYv" id="pNt-Ac-Nt2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Next Session Image" keyEquivalent="b" id="nSI-Mn-Im1">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                                 <connections>

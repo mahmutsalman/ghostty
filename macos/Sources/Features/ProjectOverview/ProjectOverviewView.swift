@@ -11,9 +11,11 @@ struct ProjectOverviewView: View {
     /// handling that sets it lives in `ProjectOverviewWindow` (AppKit).
     @FocusState private var focusedCard: UUID?
 
-    private let columns = Array(
-        repeating: GridItem(.flexible(), spacing: 20),
-        count: ProjectOverviewViewModel.columnCount)
+    /// Rebuilt from the measured column count, so the layout and the arrow keys can never disagree
+    /// about how many cards make a row.
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 14), count: viewModel.columnCount)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,7 +27,7 @@ struct ProjectOverviewView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        LazyVGrid(columns: columns, spacing: 20) {
+                        LazyVGrid(columns: columns, spacing: 14) {
                             ForEach(viewModel.cards) { card in
                                 ProjectCardView(
                                     card: card,
@@ -39,16 +41,26 @@ struct ProjectOverviewView: View {
                                     onPick: { viewModel.setActive($0, for: card) },
                                     onRemove: { viewModel.removeImage($0, from: card) },
                                     onReveal: { viewModel.revealInFinder($0) },
-                                    onDropImage: { viewModel.addImage($0, to: card) })
+                                    onDropImage: { viewModel.addImage($0, to: card) },
+                                    onAddFiles: { viewModel.addFiles($0, to: card) })
                                     .id(card.id)
                             }
                         }
-                        .padding(24)
+                        .padding(18)
 
                         if !viewModel.unattached.isEmpty {
                             unattachedSection
                         }
                     }
+                    // Measure the grid and pick a column count from it. In a background
+                    // GeometryReader so measuring can't feed back into layout, and the assignment is
+                    // deferred off the current update to avoid mutating published state mid-body.
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { updateColumns(geo.size.width) }
+                                .onChange(of: geo.size.width) { updateColumns($0) }
+                        })
                     // onReceive rather than onChange: the two-parameter onChange is macOS 14+ and
                     // this app deploys to 13.0.
                     .onReceive(viewModel.$selection) { new in
@@ -76,6 +88,13 @@ struct ProjectOverviewView: View {
         }
     }
 
+    private func updateColumns(_ width: CGFloat) {
+        guard width > 0 else { return }
+        let count = ProjectOverviewViewModel.columns(fittingWidth: width)
+        guard viewModel.columnCount != count else { return }
+        DispatchQueue.main.async { viewModel.columnCount = count }
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Text("Project Overview")
@@ -87,7 +106,7 @@ struct ProjectOverviewView: View {
 
             Spacer()
 
-            Text("esc to close")
+            Text("⌘V paste · ⌥←→ switch image · ⌫ remove · esc to close")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }

@@ -1,6 +1,8 @@
+import AVFoundation
 import AppKit
 import CryptoKit
 import OSLog
+import UniformTypeIdentifiers
 
 /// Custom fork (Slice 2/3): the filesystem side of session images.
 ///
@@ -22,7 +24,7 @@ import OSLog
 final class SessionImageStore {
     static let shared = SessionImageStore()
 
-    private static let logger = Logger(
+    fileprivate static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier!,
         category: String(describing: SessionImageStore.self))
 
@@ -42,6 +44,22 @@ final class SessionImageStore {
 
     /// Longest edge of the thumbnail-strip sidecar.
     static let thumbDimension: CGFloat = 320
+
+    /// Largest original GIF/video copied into the store, in bytes.
+    ///
+    /// Above this the still frame is kept and the source is dropped. The cap exists because of the
+    /// never-delete rule (ADR-0004): a copied file is here forever, so a dragged 800 MB screen
+    /// recording would quietly consume the disk with no way for the app to reclaim it. 64 MB holds
+    /// any reasonable reaction GIF or short clip.
+    static let maxSourceBytes = 64 * 1024 * 1024
+
+    /// File extensions treated as motion. Everything else falls through to the still-image path.
+    static let motionExtensions: [String: ProjectAttachment.Motion] = [
+        "gif": .gif,
+        "mp4": .video,
+        "m4v": .video,
+        "mov": .video,
+    ]
 
     /// Same directory as `ProjectNoteStore.url` and `StreamColorBridge.bridgeURL`. A fixed path,
     /// not bundle-id derived, so every build of the fork sees the same images.
@@ -70,6 +88,17 @@ final class SessionImageStore {
         return Self.attachmentsURL.appendingPathComponent(thumb)
     }
 
+    /// The original GIF/video, when one was small enough to keep. `nil` for a still, and for a
+    /// source that exceeded `maxSourceBytes`.
+    ///
+    /// Existence is re-checked here rather than trusted from JSON: the card decides whether to
+    /// build a player from this, and a player pointed at a missing file fails visibly.
+    func motionURL(for attachment: ProjectAttachment) -> URL? {
+        guard attachment.motion != nil, let relative = attachment.sourceRelativePath else { return nil }
+        let url = Self.attachmentsURL.appendingPathComponent(relative)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     // MARK: - Loading
 
     /// Load an image from disk, memoized. Returns nil if the file is missing — a missing sidecar
@@ -95,47 +124,200 @@ final class SessionImageStore {
 
     // MARK: - Ingest
 
-    /// Pull an image off a pasteboard, normalize it and write the sidecars.
+    /// What an ingest is working from, once the pasteboard/drop has been decoded.
     ///
-    /// Types are tried in the order that actually matters on this machine: ⌃⇧⌘4 puts both PNG and
-    /// TIFF on the pasteboard, browsers put JPEG, Finder puts a file URL. `.string`/`.html` are
-    /// deliberately **not** read — a pasted URL must never trigger a silent network fetch.
+    /// Motion always carries a **URL** rather than raw bytes: `AVAssetImageGenerator` needs a file
+    /// on disk, and a GIF arriving as loose pasteboard data is written to a temp file so both cases
+    /// converge on one path.
+    private enum Source {
+        case still(NSImage)
+        case motion(kind: ProjectAttachment.Motion, url: URL)
+    }
+
+    /// Pull media off a pasteboard, normalize it and write the sidecars.
+    ///
+    /// Order matters. A **file URL is read before the bitmap types**, because copying a GIF in
+    /// Finder puts *both* a file URL and a flattened TIFF on the pasteboard — reading the bitmap
+    /// first would silently turn every pasted GIF into a still and there would be no symptom
+    /// beyond "my GIF doesn't move".
+    ///
+    /// `.string`/`.html` are still deliberately never read: a pasted URL must not trigger a network
+    /// fetch.
     func ingest(from pasteboard: NSPasteboard, noteKey: String) -> ProjectAttachment? {
-        guard let image = Self.readImage(from: pasteboard) else { return nil }
-        return store(image: image, noteKey: noteKey)
+        guard let source = Self.readSource(from: pasteboard) else { return nil }
+        return store(source: source, noteKey: noteKey)
     }
 
-    /// Ingest an image already in hand (drag & drop, file picker).
+    /// Ingest a file already in hand (drag & drop, file picker). Handles stills and motion alike.
+    func ingest(url: URL, noteKey: String) -> ProjectAttachment? {
+        guard let source = Self.source(for: url) else { return nil }
+        return store(source: source, noteKey: noteKey)
+    }
+
+    /// Ingest a bitmap already in hand — a drop that offered no file, only pixels.
     func ingest(image: NSImage, noteKey: String) -> ProjectAttachment? {
-        store(image: image, noteKey: noteKey)
+        store(source: .still(image), noteKey: noteKey)
     }
 
-    static func pasteboardHasImage(_ pasteboard: NSPasteboard) -> Bool {
-        readImage(from: pasteboard) != nil
+    static func pasteboardHasMedia(_ pasteboard: NSPasteboard) -> Bool {
+        readSource(from: pasteboard) != nil
     }
 
-    private static func readImage(from pasteboard: NSPasteboard) -> NSImage? {
-        let jpeg = NSPasteboard.PasteboardType("public.jpeg")
-        for type in [NSPasteboard.PasteboardType.png, jpeg, NSPasteboard.PasteboardType.tiff] {
-            if let data = pasteboard.data(forType: type), let image = NSImage(data: data) {
-                return image
+    /// Classify a file by extension.
+    private static func source(for url: URL) -> Source? {
+        if let kind = motionExtensions[url.pathExtension.lowercased()] {
+            return .motion(kind: kind, url: url)
+        }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        return .still(image)
+    }
+
+    private static func readSource(from pasteboard: NSPasteboard) -> Source? {
+        // 1. A file on disk. Read first, so motion is recognised as motion.
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
+            for url in urls where url.isFileURL {
+                if let source = source(for: url) { return source }
             }
         }
 
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [
-            .urlReadingContentsConformToTypes: NSImage.imageTypes
-        ]
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
-           let url = urls.first,
-           let image = NSImage(contentsOf: url) {
-            return image
+        // 2. Raw GIF bytes -- what a browser puts on the pasteboard for "Copy Image" on a GIF.
+        //    Spilled to a temp file so it can go down the same path as a dropped .gif.
+        let gifType = NSPasteboard.PasteboardType("com.compuserve.gif")
+        if let data = pasteboard.data(forType: gifType), let url = spillToTemp(data, ext: "gif") {
+            return .motion(kind: .gif, url: url)
         }
 
-        // Last resort: an app that only offers a promise.
-        return NSImage(pasteboard: pasteboard)
+        // 3. Still bitmaps, in the order that actually matters on this machine: a screenshot puts both
+        //    PNG and TIFF on the pasteboard, browsers put JPEG.
+        let jpeg = NSPasteboard.PasteboardType("public.jpeg")
+        for type in [NSPasteboard.PasteboardType.png, jpeg, NSPasteboard.PasteboardType.tiff] {
+            if let data = pasteboard.data(forType: type), let image = NSImage(data: data) {
+                return .still(image)
+            }
+        }
+
+        // 4. Last resort: an app that only offers a promise.
+        if let image = NSImage(pasteboard: pasteboard) { return .still(image) }
+        return nil
     }
 
-    private func store(image: NSImage, noteKey: String) -> ProjectAttachment? {
+    /// Write loose pasteboard bytes to a temp file so `AVAsset`/`CGImageSource` can open them.
+    private static func spillToTemp(_ data: Data, ext: String) -> URL? {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ghostty-paste-\(UUID().uuidString).\(ext)")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            Self.logger.error("failed spilling pasted \(ext, privacy: .public) to temp: \(error, privacy: .public)")
+            return nil
+        }
+    }
+
+    // MARK: - Poster frames
+
+    /// The still frame that becomes the watermark and the card's thumbnail.
+    private static func poster(for source: Source) -> NSImage? {
+        switch source {
+        case .still(let image):
+            return image
+        case .motion(.gif, let url):
+            return gifPoster(url: url)
+        case .motion(.video, let url):
+            return videoPoster(url: url)
+        }
+    }
+
+    /// First frame of a GIF.
+    ///
+    /// Frame 0 specifically, not an arbitrary index: GIF frames after the first may be *deltas*
+    /// against what came before, so pulling frame 12 out of the middle can decode to a
+    /// mostly-transparent patch. Frame 0 is always a complete picture.
+    private static func gifPoster(url: URL) -> NSImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(src) > 0,
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil)
+        else { return NSImage(contentsOf: url) }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    }
+
+    /// A frame from about half a second in, and demonstrably not a blank one.
+    ///
+    /// 🔴 Two traps here, both of which produce a **black watermark** — a failure that looks exactly
+    /// like the feature being broken, with nothing in the logs.
+    ///
+    /// 1. Recordings and exported clips very often open on a black or white frame, so frame zero is
+    ///    the wrong choice.
+    /// 2. `requestedTimeToleranceBefore` must be `.zero`. It was originally set to 1s along with the
+    ///    "after" tolerance as a cheap way to snap to a nearby keyframe — which let the generator
+    ///    satisfy a request for 0.5s by returning the keyframe at t=0, the very frame we were trying
+    ///    to avoid. A generous tolerance silently undid the seek. Caught by a test clip built with a
+    ///    deliberately black first 0.4s.
+    ///
+    /// Even with the seek honoured a clip can open on a long fade, so the frame is *checked* rather
+    /// than assumed, and later times are tried until one has something in it.
+    private static func videoPoster(url: URL) -> NSImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        // Never earlier than asked. Later is fine and much cheaper than an exact seek.
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 1, preferredTimescale: 600)
+
+        var fallback: NSImage?
+        for seconds in [0.5, 1.5, 4.0] {
+            let time = CMTime(seconds: seconds, preferredTimescale: 600)
+            guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else { continue }
+            let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            if !isEffectivelyBlank(cg) { return image }
+            // Remember it: a clip that really is black throughout should still get a poster.
+            if fallback == nil { fallback = image }
+        }
+
+        if fallback == nil {
+            logger.warning(
+                "could not extract a poster frame from \(url.lastPathComponent, privacy: .public)")
+        }
+        return fallback
+    }
+
+    /// True when an image has essentially nothing in it — an all-black or all-white frame.
+    ///
+    /// Sampled at 16x16 rather than at full size: this runs on the main thread during a paste, and
+    /// the question ("is there anything here at all?") survives that much downscaling intact.
+    private static func isEffectivelyBlank(_ image: CGImage) -> Bool {
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        var low = 0
+        var high = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let luma = (Int(pixels[i]) * 299 + Int(pixels[i + 1]) * 587 + Int(pixels[i + 2]) * 114) / 1000
+            if luma < 12 { low += 1 }
+            if luma > 243 { high += 1 }
+        }
+        let total = side * side
+        // 98% rather than 100%: a fade-in frame carrying a couple of stray bright pixels is still
+        // useless as a session marker.
+        return low >= total * 98 / 100 || high >= total * 98 / 100
+    }
+
+    // MARK: - Writing
+
+    private func store(source: Source, noteKey: String) -> ProjectAttachment? {
+        guard let image = Self.poster(for: source) else {
+            Self.logger.error("no poster frame for pasted media")
+            return nil
+        }
         guard let full = Self.pngData(from: image, maxDimension: Self.maxDimension) else {
             Self.logger.error("could not encode pasted image to PNG")
             return nil
@@ -166,6 +348,16 @@ final class SessionImageStore {
             }
         }
 
+        // Keep the original beside the still, so the card can play the thing that was actually
+        // pasted. Failure here is never fatal -- the still is already written and is what the
+        // watermark uses, so the attachment degrades to a still rather than being lost.
+        var motion: ProjectAttachment.Motion?
+        var sourceRelative: String?
+        if case .motion(let kind, let url) = source {
+            motion = kind
+            sourceRelative = copySource(url, id: id, noteKey: noteKey, dir: dir)
+        }
+
         return ProjectAttachment(
             id: id,
             kind: .image,
@@ -175,7 +367,34 @@ final class SessionImageStore {
             caption: nil,
             width: full.width,
             height: full.height,
-            thumbRelativePath: wroteThumb ? thumbRelative : nil)
+            thumbRelativePath: wroteThumb ? thumbRelative : nil,
+            motion: motion,
+            sourceRelativePath: sourceRelative)
+    }
+
+    /// Copy the original GIF/video next to the still. Returns nil when it was skipped.
+    private func copySource(_ url: URL, id: UUID, noteKey: String, dir: URL) -> String? {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
+        guard size > 0, size <= Self.maxSourceBytes else {
+            Self.logger.warning(
+                "not copying \(url.lastPathComponent, privacy: .public): \(size) bytes exceeds the cap; keeping the still frame only")
+            return nil
+        }
+
+        let ext = url.pathExtension.lowercased()
+        let relative = "\(noteKey)/\(id.uuidString).\(ext)"
+        let destination = Self.attachmentsURL.appendingPathComponent(relative)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: url, to: destination)
+            return relative
+        } catch {
+            Self.logger.warning("failed copying motion source: \(error, privacy: .public)")
+            return nil
+        }
     }
 
     /// Re-encode to PNG, downscaling so the longest edge is at most `maxDimension`.

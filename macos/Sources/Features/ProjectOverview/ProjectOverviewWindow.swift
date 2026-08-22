@@ -85,9 +85,9 @@ final class ProjectOverviewWindow: NSWindow {
 
         switch key {
         case .upArrow:
-            viewModel.moveSelection(by: -ProjectOverviewViewModel.columnCount)
+            viewModel.moveSelection(by: -viewModel.columnCount)
         case .downArrow:
-            viewModel.moveSelection(by: ProjectOverviewViewModel.columnCount)
+            viewModel.moveSelection(by: viewModel.columnCount)
         case .leftArrow:
             viewModel.moveSelection(by: -1)
         case .rightArrow:
@@ -96,6 +96,11 @@ final class ProjectOverviewWindow: NSWindow {
             viewModel.activateSelection()
         case .tab:
             viewModel.focusSelectedNote()
+        case .delete, .forwardDelete:
+            // Removes the entry, never the file (ADR-0004), which is what makes an unconfirmed
+            // keypress acceptable here. A confirmation sheet for a reversible action would just be
+            // a dialog to dismiss ten times while tidying up a session's images.
+            viewModel.removeActiveImageFromSelection()
         default:
             return false
         }
@@ -106,7 +111,9 @@ final class ProjectOverviewWindow: NSWindow {
     private enum KeyCode: UInt16 {
         case `return` = 36
         case tab = 48
+        case delete = 51
         case enter = 76
+        case forwardDelete = 117
         case leftArrow = 123
         case rightArrow = 124
         case downArrow = 125

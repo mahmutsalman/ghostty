@@ -1,0 +1,32 @@
+#!/usr/bin/env swift
+import AppKit
+import CoreGraphics
+
+// PID-exact key delivery. System Events resolves both `ghostty` processes to the wrong one on this
+// machine, so nothing here goes through it: the event is posted straight at a process id.
+let pid = pid_t(CommandLine.arguments[1])!
+let key = CGKeyCode(UInt16(CommandLine.arguments[2])!)
+let flags = CGEventFlags(rawValue: UInt64(CommandLine.arguments[3])!)
+
+guard let app = NSRunningApplication(processIdentifier: pid) else {
+    print("FAIL: no process \(pid)"); exit(1)
+}
+app.activate(options: [.activateIgnoringOtherApps])
+usleep(900_000)
+
+let front = NSWorkspace.shared.frontmostApplication
+guard front?.processIdentifier == pid else {
+    print("ABORT: frontmost is \(front?.processIdentifier ?? -1), not \(pid)"); exit(1)
+}
+print("guard ok: pid \(pid) frontmost")
+
+let src = CGEventSource(stateID: .hidSystemState)
+for isDown in [true, false] {
+    guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: isDown) else {
+        print("FAIL: could not create event"); exit(1)
+    }
+    e.flags = flags
+    e.postToPid(pid)
+    usleep(40_000)
+}
+print("sent keycode \(key) flags \(flags.rawValue) to pid \(pid)")

@@ -67,3 +67,30 @@ mirror — merge **upstream → custom/features**, never the reverse.
 - ADR-0004 — the app never deletes a session image
 - ADR-0003 — per-tab background image via `ghostty_surface_update_config`, no Zig changes
 - ADR-0002 — active-tab colour via the ProjectTwitch file bridge
+
+## 2026-08-22 (evening) — session backgrounds: motion
+
+Shipped, installed as build 17471, all pushed to `origin/custom/features`.
+
+- **⌘⇧O manage/remove** — always-visible thumbnail strip, hover trash/reveal, ⌫, `+` from disk.
+- **Denser grid** — cards 340pt → 232pt, columns measured from the window (2–4).
+- **GIF / video / YouTube** as session media, playing **behind** the terminal text.
+  - Motion cannot use Ghostty's GPU `background-image` path (wuffs ships PNG+JPEG only), so an
+    AppKit layer sits under the terminal host and only that surface is drawn translucent.
+  - 🔴 Requires `window.isOpaque = false`, or the compositor discards the alpha and the layer is
+    invisible while appearing entirely healthy. See `~/.claude/notes/macos-installed-but-invisible.md`.
+  - Video is **transcoded on ingest** (960x540, no audio, `fileLengthLimit` ~1.5 Mbps), so source
+    size stops mattering and the store stays small.
+  - YouTube links are fetched with yt-dlp as a bounded **2-minute** loop; the trim is stated on the
+    card. ⚠️ needs yt-dlp ≥ 2026.08.19 (older builds get HTTP 403).
+- **⌘⇧↩ project notes panel** — bound to the same store as the card captions.
+- **`bin/sendkey` / `bin/winlist`** — PID-exact UI-test helpers. System Events cannot target these
+  processes reliably; see `CLAUDE.local.md`.
+
+### Deferred
+- Per-tab Claude session resume. Researched, not built: Claude keys transcripts by *launch*
+  directory, and 167 of Mahmut's sessions sit in two buckets (`~`, `…/Projects`), so `--continue`
+  is ambiguous. He is changing habit to `cd <project>` first, which removes the need. Revisit only
+  if picking from `claude --resume` still annoys.
+- Watermark opacity slider (`SessionImageOpacity` default, currently 0.15).
+- The 10% project-colour wash now competes with the image; consider dialling to 0.

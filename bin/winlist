@@ -1,0 +1,24 @@
+#!/usr/bin/env swift
+import CoreGraphics
+import Foundation
+import AppKit
+
+let pid = Int(CommandLine.arguments[1])!
+print("screens:")
+for s in NSScreen.screens { print("   \(s.frame)") }
+
+guard let list = CGWindowListCopyWindowInfo(
+    [.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { exit(1) }
+var n = 0
+for w in list {
+    guard w["kCGWindowOwnerPID"] as? Int == pid else { continue }
+    n += 1
+    let name = w["kCGWindowName"] as? String ?? "<no title>"
+    let b = w["kCGWindowBounds"] as? [String: CGFloat] ?? [:]
+    let onscreen = w["kCGWindowIsOnscreen"] as? Bool ?? false
+    print(String(format: "  layer=%@ onscreen=%@ x=%.0f y=%.0f %.0fx%.0f  %@",
+                 String(describing: w["kCGWindowLayer"] ?? "?"),
+                 onscreen ? "YES" : "no ",
+                 b["X"] ?? 0, b["Y"] ?? 0, b["Width"] ?? 0, b["Height"] ?? 0, name))
+}
+print("total windows for pid \(pid): \(n)")

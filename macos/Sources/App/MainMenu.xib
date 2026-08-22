@@ -371,6 +371,18 @@
                                     <action selector="showProjectOverview:" target="bbz-4X-AYv" id="pOv-Ac-Ov2"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Next Session Image" keyEquivalent="b" id="nSI-Mn-Im1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES"/>
+                                <connections>
+                                    <action selector="nextSessionImage:" target="bbz-4X-AYv" id="nSI-Ac-Im2"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Previous Session Image" keyEquivalent="B" id="pSI-Mn-Im3">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="previousSessionImage:" target="bbz-4X-AYv" id="pSI-Ac-Im4"/>
+                                </connections>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="bC9-n9-RbJ"/>
                             <menuItem title="Terminal Inspector" id="QwP-M5-fvh">
                                 <modifierMask key="keyEquivalentModifierMask"/>

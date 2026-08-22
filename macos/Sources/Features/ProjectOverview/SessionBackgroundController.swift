@@ -140,6 +140,30 @@ final class SessionBackgroundController {
             "session image applied surfaces=\(applied) image=\(imagePath ?? "none", privacy: .public)")
     }
 
+    /// Step this tab's session to its next/previous image, from inside the terminal — no need to
+    /// open the overview just to change the picture.
+    ///
+    /// Wraps, because a short list you are stepping through by keyboard is the one case where
+    /// wrapping reads as convenience rather than as a bug. A no-op with fewer than two images.
+    @discardableResult
+    func cycleActiveImage(by offset: Int, for window: TerminalWindow) -> Bool {
+        let key = SessionKey.resolve(for: window)
+        let note = ProjectNoteStore.shared.note(for: key)
+        let images = note.attachments.filter { $0.kind == .image }
+        guard images.count > 1 else { return false }
+
+        let current = images.firstIndex { $0.id == note.activeAttachment?.id } ?? 0
+        let count = images.count
+        let next = ((current + offset) % count + count) % count
+
+        ProjectNoteStore.shared.setActiveAttachment(images[next].id, for: key)
+        apply(to: window, force: true)
+
+        // Keep an open overview in step, so the two never disagree about what is showing.
+        ProjectOverviewController.shared.viewModel?.reloadImages(for: key)
+        return true
+    }
+
     // MARK: - Overlay file
 
     /// Write the per-tab overlay config and return its absolute path.

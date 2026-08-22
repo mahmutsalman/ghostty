@@ -231,6 +231,14 @@ final class ProjectOverviewViewModel: ObservableObject {
         }
     }
 
+    /// Re-read one session's images from the store. Used when something outside the overview
+    /// changed them — e.g. the ⌘B shortcut while the grid happens to be open.
+    func reloadImages(for key: String) {
+        let note = store.note(for: key)
+        noteAttachments[key] = note.attachments
+        activeAttachmentIDs[key] = note.activeAttachment?.id
+    }
+
     /// Adopt a stored session into the selected tab.
     func adopt(_ session: UnattachedSession) {
         guard let card = cards.first(where: { $0.id == selection }) ?? cards.first else { return }

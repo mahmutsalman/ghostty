@@ -998,6 +998,22 @@ class AppDelegate: NSObject,
         quickController.toggle()
     }
 
+    /// Custom fork: step the focused tab to its next session image (⌘B) or the previous one (⌘⇧B).
+    ///
+    /// Cycling from the terminal rather than only from the overview, because changing which picture
+    /// marks a session is a glance-level action — opening a grid to do it defeats the point.
+    @IBAction func nextSessionImage(_ sender: Any?) { cycleSessionImage(by: 1) }
+    @IBAction func previousSessionImage(_ sender: Any?) { cycleSessionImage(by: -1) }
+
+    @MainActor
+    private func cycleSessionImage(by offset: Int) {
+        guard let window = NSApp.keyWindow as? TerminalWindow else { return }
+        if !SessionBackgroundController.shared.cycleActiveImage(by: offset, for: window) {
+            // Fewer than two images: say so instead of doing nothing, which reads as broken.
+            NSSound.beep()
+        }
+    }
+
     /// Custom fork (Slice 6): show the Project Overview grid.
     @IBAction func showProjectOverview(_ sender: Any?) {
         ProjectOverviewController.shared.toggle()

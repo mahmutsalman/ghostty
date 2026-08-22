@@ -93,7 +93,7 @@ final class SessionBackgroundController {
 
     /// Re-apply just the windows belonging to one session.
     func refresh(noteKey: String) {
-        for window in Self.terminalWindows() where window.projectNoteID.uuidString == noteKey {
+        for window in Self.terminalWindows() where SessionKey.resolve(for: window) == noteKey {
             apply(to: window, force: true)
         }
     }
@@ -109,7 +109,7 @@ final class SessionBackgroundController {
         guard !isApplying else { return }
         guard let controller = window.windowController as? BaseTerminalController else { return }
 
-        let noteKey = window.projectNoteID.uuidString
+        let noteKey = SessionKey.resolve(for: window)
         let note = ProjectNoteStore.shared.note(for: noteKey)
         let imagePath = note.activeAttachment.map { SessionImageStore.shared.url(for: $0).path }
 
@@ -152,7 +152,11 @@ final class SessionBackgroundController {
     /// real clear rather than a stale picture.
     private func writeOverlay(imagePath: String?, noteKey: String) -> String? {
         let dir = SessionImageStore.surfaceConfigURL
-        let url = dir.appendingPathComponent("\(noteKey).ghostty")
+        // Keys are now "project:/Users/..." or "tab:<uuid>", which contain characters that cannot
+        // go in a filename. Hash to a stable, safe name; the file is regenerated anyway so the name
+        // only has to be consistent, not readable.
+        let safe = String(format: "%016llx", UInt64(bitPattern: Int64(noteKey.hashValue)))
+        let url = dir.appendingPathComponent("session-\(safe).ghostty")
 
         var body = ""
         if let imagePath {

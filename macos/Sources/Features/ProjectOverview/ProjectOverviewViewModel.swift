@@ -92,7 +92,7 @@ final class ProjectOverviewViewModel: ObservableObject {
                 title: controller.titleOverride ?? window.title,
                 color: terminalWindow.tabColor,
                 pwd: pwd,
-                noteKey: terminalWindow.projectNoteID.uuidString,
+                noteKey: SessionKey.resolve(for: terminalWindow),
                 splitCount: max(surfaces.count, 1),
                 window: window)
         }
@@ -113,6 +113,17 @@ final class ProjectOverviewViewModel: ObservableObject {
             }
         }
         pasteError = nil
+
+        // Remember where each live session lives, so if its tab is closed the entry can still say
+        // what it belonged to instead of showing a bare id.
+        for card in cards {
+            store.recordContext(
+                projectPath: SessionKey.path(of: card.noteKey) ?? card.pwd,
+                title: card.title,
+                for: card.noteKey)
+        }
+
+        rebuildUnattached()
 
         focusedCard = nil
         // Keep the previous selection if that tab is still open, so reopening the overview doesn't
@@ -185,6 +196,54 @@ final class ProjectOverviewViewModel: ObservableObject {
                 self.noteTexts[key] = text
                 self.store.setNoteText(text, for: key)
             })
+    }
+
+    // MARK: - Unattached sessions
+
+    /// Stored sessions with no live tab: closed tabs, and everything written before keys carried a
+    /// project. Listed in the overview so a session is never stranded with no way back.
+    @Published private(set) var unattached: [UnattachedSession] = []
+
+    struct UnattachedSession: Identifiable {
+        let id: String          // the storage key
+        let label: String
+        let note: String
+        let attachments: [ProjectAttachment]
+        let updatedAt: Date
+        var active: ProjectAttachment? {
+            attachments.first
+        }
+    }
+
+    private func rebuildUnattached() {
+        let live = Set(cards.map(\.noteKey))
+        unattached = store.unattachedKeys(excluding: live).map { key in
+            let note = store.note(for: key)
+            let label = note.projectPath?.abbreviatedPath
+                ?? note.lastTitle
+                ?? SessionKey.label(for: key)
+            return UnattachedSession(
+                id: key,
+                label: label,
+                note: note.text,
+                attachments: note.attachments,
+                updatedAt: note.updatedAt)
+        }
+    }
+
+    /// Adopt a stored session into the selected tab.
+    func adopt(_ session: UnattachedSession) {
+        guard let card = cards.first(where: { $0.id == selection }) ?? cards.first else { return }
+        store.rebind(from: session.id, to: card.noteKey)
+
+        // Re-read everything for that card rather than patching it by hand: rebind merges, so the
+        // result is not simply "the old note".
+        let note = store.note(for: card.noteKey)
+        noteTexts[card.noteKey] = note.text
+        noteAttachments[card.noteKey] = note.attachments
+        activeAttachmentIDs[card.noteKey] = note.activeAttachment?.id
+        rebuildUnattached()
+        SessionBackgroundController.shared.refresh(noteKey: card.noteKey)
     }
 
     // MARK: - Session images

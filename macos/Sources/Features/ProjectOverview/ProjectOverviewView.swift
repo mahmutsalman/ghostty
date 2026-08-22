@@ -44,6 +44,10 @@ struct ProjectOverviewView: View {
                             }
                         }
                         .padding(24)
+
+                        if !viewModel.unattached.isEmpty {
+                            unattachedSection
+                        }
                     }
                     // onReceive rather than onChange: the two-parameter onChange is macOS 14+ and
                     // this app deploys to 13.0.
@@ -92,6 +96,85 @@ struct ProjectOverviewView: View {
         // this row sits underneath them.
         .padding(.top, 30)
         .padding(.bottom, 12)
+    }
+
+    /// Sessions with no live tab: closed tabs, and anything stored before keys carried a project.
+    ///
+    /// Exists because notes and images are never deleted, so without a way back they would sit on
+    /// disk forever, invisible. Clicking one adopts it into the selected tab.
+    private var unattachedSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+                .padding(.horizontal, 24)
+
+            HStack(spacing: 8) {
+                Text("Unattached sessions")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text("\(viewModel.unattached.count)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Text("click to attach to the selected tab")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 24)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(viewModel.unattached) { session in
+                        unattachedCard(session)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
+            }
+        }
+    }
+
+    private func unattachedCard(_ session: ProjectOverviewViewModel.UnattachedSession) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                if let attachment = session.active,
+                   let image = SessionImageStore.shared.thumbnail(for: attachment) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 132, height: 76)
+            .clipped()
+            .background(Color.black.opacity(0.18))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+
+            Text(session.label)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.head)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 5) {
+                if !session.attachments.isEmpty {
+                    Text("\(session.attachments.count) img")
+                }
+                if !session.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("note")
+                }
+                Text(session.updatedAt, style: .date)
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+        }
+        .frame(width: 132)
+        .contentShape(Rectangle())
+        .onTapGesture { viewModel.adopt(session) }
+        .help("Attach this session's note and images to the selected tab")
     }
 
     private var empty: some View {

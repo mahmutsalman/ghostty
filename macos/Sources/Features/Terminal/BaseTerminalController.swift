@@ -893,6 +893,23 @@ class BaseTerminalController: NSWindowController,
                 .map { [weak self] in self?.computeTitle(title: $0, bell: $1) ?? "" }
                 .sink { [weak self] in self?.titleDidChange(to: $0) }
                 .store(in: &focusedSurfaceCancellables)
+
+            // Custom fork: a session's notes and images are keyed to the PROJECT it is in, so a
+            // `cd` into a project changes which session this tab is, and its watermark has to
+            // follow. Without this the image would only appear on the next tab switch, which reads
+            // as "it didn't work".
+            //
+            // removeDuplicates() matters: the shell re-reports the same directory on every prompt,
+            // and each apply is a real PNG decode plus a GPU upload.
+            titleSurface.$pwd
+                .removeDuplicates()
+                .sink { [weak self] _ in
+                    guard let window = self?.window as? TerminalWindow else { return }
+                    DispatchQueue.main.async {
+                        SessionBackgroundController.shared.apply(to: window, force: true)
+                    }
+                }
+                .store(in: &focusedSurfaceCancellables)
         } else {
             // There is no surface to listen to titles for.
             titleDidChange(to: "👻")

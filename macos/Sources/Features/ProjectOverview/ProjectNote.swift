@@ -27,7 +27,11 @@ struct ProjectNoteDocument: Codable {
     ///
     /// Cost, stated plainly: an older build silently stops persisting note edits (it logs a
     /// warning). Acceptable, because only one build is ever the daily driver.
-    static let currentVersion = 3
+    /// v4 changed what a key *means* again: from a bare per-tab UUID to a prefixed key that is
+    /// either `project:<git root>` or `tab:<uuid>` (see `SessionKey`). Unlike the v1→v2 change,
+    /// **v3 entries are NOT dropped** — they are kept as unattached sessions and offered in the
+    /// overview's rescue row, because by now they hold real images and notes.
+    static let currentVersion = 4
 
     var schemaVersion: Int = ProjectNoteDocument.currentVersion
 
@@ -45,6 +49,14 @@ struct ProjectNote: Codable {
     /// The images (and, later, voice memos) attached to this session. Sidecar files -- see
     /// `ProjectAttachment`.
     var attachments: [ProjectAttachment] = []
+
+    /// The project directory this note was last attached to, remembered so an unattached session
+    /// can say what it belonged to instead of showing a bare UUID.
+    var projectPath: String?
+
+    /// A human label for the tab this note was last seen on, for the same reason. Set from the
+    /// tab's title, which is often the one thing that identifies an old session.
+    var lastTitle: String?
 
     /// Which attachment is currently *shown*: the hero of the overview card and the watermark
     /// behind this tab's terminal text. `nil` means show nothing.

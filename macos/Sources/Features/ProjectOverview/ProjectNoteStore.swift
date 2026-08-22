@@ -83,9 +83,15 @@ final class ProjectNoteStore {
             // v1 keyed notes by working-directory path; v2 keys them by tab. The old keys can't be
             // mapped onto tabs, so drop them rather than showing a note against the wrong project.
             // Nothing is deleted from disk here -- the file is only rewritten when an edit is made.
+            //
+            // v1 entries were text-only, which is why dropping them was acceptable. v2/v3 entries
+            // hold images, so they are KEPT: they simply stop matching any live tab and show up as
+            // unattached sessions in the overview, where they can be re-bound by hand.
             if document.schemaVersion < 2 {
                 logger.info("dropping \(document.notes.count) path-keyed note(s) from schema v1")
                 document.notes = [:]
+            }
+            if document.schemaVersion < ProjectNoteDocument.currentVersion {
                 document.schemaVersion = ProjectNoteDocument.currentVersion
             }
 
@@ -102,6 +108,66 @@ final class ProjectNoteStore {
         var note = document.notes[key] ?? ProjectNote()
         guard note.text != text else { return }
         note.text = text
+        note.updatedAt = Date()
+        document.notes[key] = note
+        dirtyKeys.insert(key)
+        scheduleFlush()
+    }
+
+    /// Every stored session that no live tab is currently using.
+    ///
+    /// This is what the overview's "unattached sessions" row lists: notes and images whose tab was
+    /// closed, plus everything written before keys carried a project. Sorted newest first, because
+    /// the one you want back is almost always the one you just lost.
+    func unattachedKeys(excluding live: Set<String>) -> [String] {
+        document.notes
+            .filter { !live.contains($0.key) && !$0.value.isEmpty }
+            .sorted { $0.value.updatedAt > $1.value.updatedAt }
+            .map(\.key)
+    }
+
+    /// Move a stored session onto a new key, so a closed session can be adopted by a live tab.
+    ///
+    /// Images are **not** moved on disk: `ProjectAttachment.relativePath` is absolute within the
+    /// attachments directory, so the files stay exactly where they are and only the JSON entry
+    /// moves. Nothing is ever copied or deleted.
+    ///
+    /// If the destination already holds a session, the two are merged rather than one overwriting
+    /// the other -- losing a note to a mis-click is not an acceptable failure here.
+    func rebind(from oldKey: String, to newKey: String) {
+        guard oldKey != newKey, let source = document.notes[oldKey] else { return }
+
+        var target = document.notes[newKey] ?? ProjectNote()
+        let existing = Set(target.attachments.map(\.id))
+        target.attachments.append(contentsOf: source.attachments.filter { !existing.contains($0.id) })
+
+        if target.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            target.text = source.text
+        } else if !source.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  target.text != source.text {
+            target.text += "\n\n" + source.text
+        }
+
+        if target.activeAttachmentID == nil { target.activeAttachmentID = source.activeAttachmentID }
+        if target.projectPath == nil { target.projectPath = source.projectPath }
+        if target.lastTitle == nil { target.lastTitle = source.lastTitle }
+        target.updatedAt = Date()
+
+        document.notes[newKey] = target
+        document.notes.removeValue(forKey: oldKey)
+        dirtyKeys.insert(newKey)
+        dirtyKeys.insert(oldKey)
+        flushNow()
+    }
+
+    /// Remember where a session lives, so an unattached entry can describe itself later.
+    func recordContext(projectPath: String?, title: String?, for key: String) {
+        guard document.notes[key] != nil else { return }   // don't create an entry just for context
+        var note = document.notes[key]!
+        var changed = false
+        if let projectPath, note.projectPath != projectPath { note.projectPath = projectPath; changed = true }
+        if let title, !title.isEmpty, note.lastTitle != title { note.lastTitle = title; changed = true }
+        guard changed else { return }
         note.updatedAt = Date()
         document.notes[key] = note
         dirtyKeys.insert(key)

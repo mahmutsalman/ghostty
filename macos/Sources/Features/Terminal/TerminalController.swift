@@ -627,15 +627,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Set the font for the window and tab titles.
         //
-        // Custom fork (Slice 2): enlarge the tab/title font for legibility. Upstream uses
-        // NSFont.systemFontSize (and `nil` — i.e. the OS default — when no custom family is set,
-        // which we can't size). We always set an explicit, larger font so tabs are bigger in every
-        // case. Tweak `customTitlebarFontSize` to taste.
-        let customTitlebarFontSize = NSFont.systemFontSize + 3
+        // Custom fork: this used to force NSFont.systemFontSize + 3 to make tabs more legible.
+        // Reverted 2026-08-22 — the enlarged title was the thing that made the fork's tab bar read
+        // as "not the real Ghostty" at a glance. Back to upstream behaviour: size the configured
+        // family if there is one, otherwise leave the OS default alone.
         if let titleFontName = surfaceConfig.windowTitleFontFamily {
-            window.titlebarFont = NSFont(name: titleFontName, size: customTitlebarFontSize)
+            window.titlebarFont = NSFont(name: titleFontName, size: NSFont.systemFontSize)
         } else {
-            window.titlebarFont = NSFont.titleBarFont(ofSize: customTitlebarFontSize)
+            window.titlebarFont = nil
         }
 
         // Call this last in case it uses any of the properties above.

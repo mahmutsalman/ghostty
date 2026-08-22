@@ -260,6 +260,34 @@ class TerminalWindow: NSWindow {
         }
     }
 
+    /// Custom fork: ⌥Tab / ⌥⇧Tab step this tab through its session images.
+    ///
+    /// Deliberately mirrors the built-in ⌃Tab / ⌃⇧Tab tab cycling — same key, different modifier,
+    /// so "move between tabs" and "move between this tab's pictures" are one gesture apart.
+    ///
+    /// 🔴 Bare Tab was considered and rejected: it would take Tab away from shell completion and
+    /// from every TUI. ⌥Tab is free, and Ghostty has no default binding for it.
+    ///
+    /// Handled here rather than as a menu item because a menu key equivalent of Tab is not
+    /// something AppKit renders sensibly. Returning false for anything else leaves the terminal's
+    /// own key handling completely untouched.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // 48 is the physical Tab key.
+        if event.keyCode == 48 {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .option || flags == [.option, .shift] {
+                let backwards = flags.contains(.shift)
+                if !SessionBackgroundController.shared.cycleActiveImage(
+                    by: backwards ? -1 : 1, for: self) {
+                    // Fewer than two images: say so, rather than looking broken.
+                    NSSound.beep()
+                }
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func resignMain() {
         super.resignMain()
         viewModel.isMainWindow = false

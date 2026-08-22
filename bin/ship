@@ -1,0 +1,80 @@
+#!/bin/zsh
+# Ghostty Kinesin — build, install, restart, and land back in your Claude session.
+#
+#   ghost-ship                 resume the most recent Claude session in $HOME
+#   ghost-ship <session-id>    resume that exact one
+#
+# ⚠️ This QUITS Ghostty, which kills every Claude session running in it. Only the one named above
+# is reopened; the others are written to ~/Desktop/ghostty-sessions-<stamp>.txt so you can restore
+# them by hand.
+set -euo pipefail
+
+R="${0:A:h:h}"
+APP="/Applications/Ghostty Kinesin.app"
+SESSION_DIR="$HOME/.claude/projects/-Users-$(whoami)"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+# ── 1. work out what to come back to, BEFORE anything is torn down ───────────
+if [[ $# -ge 1 ]]; then
+  SESSION_ID="$1"
+else
+  NEWEST=$(ls -t "$SESSION_DIR"/*.jsonl 2>/dev/null | head -1) || true
+  [[ -n "${NEWEST:-}" ]] || { echo "no Claude session found in $SESSION_DIR"; exit 1; }
+  SESSION_ID="$(basename "$NEWEST" .jsonl)"
+fi
+[[ -f "$SESSION_DIR/$SESSION_ID.jsonl" ]] \
+  || { echo "no transcript for session $SESSION_ID — refusing to quit Ghostty for a session that cannot come back"; exit 1; }
+RESUME_DIR="$PWD"
+echo "==> will resume $SESSION_ID in $RESUME_DIR"
+
+# ── 2. record the OTHER sessions, so quitting is not a silent loss ───────────
+NOTE="$HOME/Desktop/ghostty-sessions-$STAMP.txt"
+{
+  echo "Claude sessions that were running when Ghostty was restarted ($STAMP)"
+  echo "Reopened automatically: $SESSION_ID"
+  echo "If it did NOT come back, run this yourself:"
+  echo "    cd $RESUME_DIR && claude --resume $SESSION_ID"
+  echo ""
+  echo "The others — run 'claude --resume' with no argument in each directory to pick from a list:"
+  for pid in $(pgrep -x claude 2>/dev/null); do
+    cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep '^n' | sed 's/^n//')
+    [[ -n "$cwd" ]] && echo "  pid $pid   $cwd"
+  done
+} > "$NOTE"
+echo "==> other sessions listed in $NOTE"
+
+# ── 3. build + install (this is the part that must not be skipped on failure) ─
+"$R/bin/sign-and-install" --install
+
+# ── 4. hand the restart to a DETACHED helper ─────────────────────────────────
+# It has to outlive Ghostty, because Ghostty is about to kill this very shell.
+HELPER="$(mktemp -t ghostty-restart).zsh"
+cat > "$HELPER" <<HELPEREOF
+#!/bin/zsh
+sleep 1
+osascript -e 'tell application "Ghostty Kinesin" to quit' 2>/dev/null || true
+# Wait for it to actually go, rather than guessing with a sleep.
+for i in {1..40}; do
+  pgrep -f "Ghostty Kinesin.app/Contents/MacOS/ghostty" >/dev/null 2>&1 || break
+  sleep 0.5
+done
+pkill -f "Ghostty Kinesin.app/Contents/MacOS/ghostty" 2>/dev/null || true
+sleep 1
+# -e runs a command in the new terminal, so it comes up already resumed.
+open -na "$APP" --args --working-directory="$RESUME_DIR" -e claude --resume "$SESSION_ID"
+
+# Never leave him with no terminal. If the -e launch did not take, open the app plainly — the
+# resume command is on the Desktop note either way.
+sleep 4
+if ! pgrep -f "Ghostty Kinesin.app/Contents/MacOS/ghostty" >/dev/null 2>&1; then
+  open -a "$APP"
+fi
+rm -f "\$0"
+HELPEREOF
+chmod +x "$HELPER"
+
+echo "==> restarting Ghostty and reopening your session…"
+# nohup + disown so the helper survives the SIGHUP that Ghostty sends its children on quit.
+nohup "$HELPER" >/tmp/ghostty-restart-$STAMP.log 2>&1 &
+disown
+sleep 1

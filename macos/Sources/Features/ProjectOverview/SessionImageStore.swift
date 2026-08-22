@@ -131,7 +131,9 @@ final class SessionImageStore {
     /// converge on one path.
     private enum Source {
         case still(NSImage)
-        case motion(kind: ProjectAttachment.Motion, url: URL)
+        /// `isTemporary` marks a file *we* spilled from raw pasteboard bytes and therefore own.
+        /// Without it every browser-copied GIF would leave a permanent copy in the temp directory.
+        case motion(kind: ProjectAttachment.Motion, url: URL, isTemporary: Bool)
     }
 
     /// Pull media off a pasteboard, normalize it and write the sidecars.
@@ -166,7 +168,8 @@ final class SessionImageStore {
     /// Classify a file by extension.
     private static func source(for url: URL) -> Source? {
         if let kind = motionExtensions[url.pathExtension.lowercased()] {
-            return .motion(kind: kind, url: url)
+            // Someone else's file: referenced, never deleted.
+            return .motion(kind: kind, url: url, isTemporary: false)
         }
         guard let image = NSImage(contentsOf: url) else { return nil }
         return .still(image)
@@ -180,11 +183,23 @@ final class SessionImageStore {
             }
         }
 
-        // 2. Raw GIF bytes -- what a browser puts on the pasteboard for "Copy Image" on a GIF.
-        //    Spilled to a temp file so it can go down the same path as a dropped .gif.
-        let gifType = NSPasteboard.PasteboardType("com.compuserve.gif")
-        if let data = pasteboard.data(forType: gifType), let url = spillToTemp(data, ext: "gif") {
-            return .motion(kind: .gif, url: url)
+        // 2. Raw motion bytes, for the apps that put the media itself on the pasteboard instead of
+        //    a file reference -- a browser's "Copy Image" on a GIF is the common one. Spilled to a
+        //    temp file so they rejoin the same path as a copied file: `AVAssetImageGenerator` needs
+        //    a real file, and `CGImageSource` is happier with one.
+        //
+        //    Checked BEFORE the still bitmaps below, for the same reason the file URL is: a GIF on
+        //    the pasteboard usually carries a flattened TIFF alongside it, and reading that first
+        //    would silently turn every copied GIF into a still.
+        let motionData: [(NSPasteboard.PasteboardType, ProjectAttachment.Motion, String)] = [
+            (.init("com.compuserve.gif"), .gif, "gif"),
+            (.init("public.mpeg-4"), .video, "mp4"),
+            (.init("com.apple.quicktime-movie"), .video, "mov"),
+        ]
+        for (type, kind, ext) in motionData {
+            if let data = pasteboard.data(forType: type), let url = spillToTemp(data, ext: ext) {
+                return .motion(kind: kind, url: url, isTemporary: true)
+            }
         }
 
         // 3. Still bitmaps, in the order that actually matters on this machine: a screenshot puts both
@@ -221,9 +236,9 @@ final class SessionImageStore {
         switch source {
         case .still(let image):
             return image
-        case .motion(.gif, let url):
+        case .motion(.gif, let url, _):
             return gifPoster(url: url)
-        case .motion(.video, let url):
+        case .motion(.video, let url, _):
             return videoPoster(url: url)
         }
     }
@@ -353,9 +368,12 @@ final class SessionImageStore {
         // watermark uses, so the attachment degrades to a still rather than being lost.
         var motion: ProjectAttachment.Motion?
         var sourceRelative: String?
-        if case .motion(let kind, let url) = source {
+        if case .motion(let kind, let url, let isTemporary) = source {
             motion = kind
             sourceRelative = copySource(url, id: id, noteKey: noteKey, dir: dir)
+            // Only ever a file this class spilled itself. A user's own file is never touched --
+            // ADR-0004 is about *their* media, and this is our scratch copy of it.
+            if isTemporary { try? FileManager.default.removeItem(at: url) }
         }
 
         return ProjectAttachment(

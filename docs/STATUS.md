@@ -47,11 +47,11 @@ keybind = super+shift+left=previous_tab
 keybind = super+shift+right=next_tab
 ```
 
-## Risk worth acting on
+## Backed up
 
-🔴 **None of this has been pushed.** `origin` (github.com/mahmutsalman/ghostty) still has only the
-old `main`; `custom/features` exists on this laptop and nowhere else. A disk failure loses every
-commit, and the app can only be rebuilt from this tree.
+Pushed 2026-08-22 to `github.com/mahmutsalman/ghostty`, branch `custom/features`, tracking
+`origin/custom/features`. `main` was left at upstream's `2415028fb` on purpose so it stays a clean
+mirror — merge **upstream → custom/features**, never the reverse.
 
 ## Not done / deferred
 

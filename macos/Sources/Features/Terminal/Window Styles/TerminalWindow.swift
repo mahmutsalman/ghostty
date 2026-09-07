@@ -848,10 +848,10 @@ extension TerminalWindow {
 /// Carries which conversation to revive into which tab. A class because `NSMenuItem`'s
 /// `representedObject` is what survives the menu being rebuilt on every open.
 private final class ReviveClaudeRequest: NSObject {
-    let window: NSWindow
+    let window: TerminalWindow
     let sessionID: String
 
-    init(window: NSWindow, sessionID: String) {
+    init(window: TerminalWindow, sessionID: String) {
         self.window = window
         self.sessionID = sessionID
     }
@@ -911,7 +911,7 @@ extension TerminalWindow {
         // 🔴 What used to be here too was an "Others in this folder" section — up to five more
         // transcripts from the tab's directory. It had to go: every one of his sessions runs from
         // `~`, so "this folder" was one bucket holding everything, and the five it picked were
-        // effectively arbitrary. Browsing all of them is ⌘⇧J's job, where they are grouped by day
+        // effectively arbitrary. Browsing all of them is ⌘⇧C's job, where they are grouped by day
         // and searchable. This menu makes only the claim it can actually support: what ran here.
         let remainingRecorded = Array(recorded.dropFirst())
         if !remainingRecorded.isEmpty {
@@ -953,24 +953,10 @@ extension TerminalWindow {
     @objc fileprivate func reviveClaudeSessionFromContextMenu(_ sender: NSMenuItem) {
         guard let request = sender.representedObject as? ReviveClaudeRequest else { return }
 
-        // 🔴 The id comes from a file on disk written by a shell hook. Anything that is not a
-        // session id is refused rather than typed into a shell.
-        guard Self.isPlausibleSessionID(request.sessionID) else { return }
-
-        guard let controller = request.window.windowController as? BaseTerminalController,
-              let surface = controller.focusedSurface ?? Array(controller.surfaceTree).first,
-              let model = surface.surfaceModel
-        else { return }
-
-        // Show the tab being revived, otherwise the command runs somewhere the user cannot see.
-        request.window.makeKeyAndOrderFront(nil)
-
-        model.sendText("claude --resume \(request.sessionID)\r")
-    }
-
-    /// A Claude Code session id is a UUID. Nothing else may reach the shell.
-    private static func isPlausibleSessionID(_ id: String) -> Bool {
-        UUID(uuidString: id) != nil
+        // Into THIS tab, because that is what the menu promised by being attached to it. The id
+        // guard, the already-running check and the send all live in `ClaudeSessionResume` — the
+        // ⌘⇧C window resumes through the same code.
+        ClaudeSessionResume.resume(sessionID: request.sessionID, in: .tab(request.window))
     }
 }
 

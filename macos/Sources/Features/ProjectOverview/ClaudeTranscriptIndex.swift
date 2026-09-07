@@ -215,12 +215,35 @@ enum ClaudeTranscriptParser {
 
     /// Which of a transcript's recorded working directories is the one `claude --resume` needs.
     ///
-    /// See `ClaudeTranscriptSummary.resumeDirectory` for why this is not just `cwds.first`.
+    /// Claude Code names a transcript's directory after the flattened path the session was
+    /// *launched* from, so the answer is whichever recorded `cwd` flattens to that same name — see
+    /// `ClaudeTranscriptSummary.resumeDirectory` for why it is not just `cwds.first`.
+    ///
+    /// 🔴 The fallback matters more than it looks. A session that opened with pasted images pushes
+    /// its first `user` record — the one carrying the launch directory — past the head window
+    /// entirely, and a session that `cd`s deeper never records the launch directory again. Measured
+    /// on his store: 28 of 157 transcripts have no `cwd` that matches directly, and walking up from
+    /// a recorded path recovers 25 of them, because a session that moved deeper still records paths
+    /// *under* where it started. The last 3 contain no `cwd` at all and are genuinely unknowable.
     static func resumeDirectory(from cwds: [String], transcriptDirectoryName: String) -> String? {
-        cwds.first {
-            RecentClaudeSessions.transcriptDirectory(forPath: $0).lastPathComponent
-                == transcriptDirectoryName
+        for cwd in cwds
+        where RecentClaudeSessions.flattenedDirectoryName(forPath: cwd) == transcriptDirectoryName {
+            return cwd
         }
+
+        for cwd in cwds {
+            var path = cwd
+            while true {
+                let parent = (path as NSString).deletingLastPathComponent
+                guard !parent.isEmpty, parent != path else { break }
+                path = parent
+                if RecentClaudeSessions.flattenedDirectoryName(forPath: path)
+                    == transcriptDirectoryName {
+                    return path
+                }
+            }
+        }
+        return nil
     }
 }
 
@@ -448,7 +471,7 @@ final class ClaudeTranscriptIndex: ObservableObject {
 
     // MARK: - Lifecycle
 
-    /// Index once, then keep up with the store. Called at launch so the first ⌘⇧J is instant.
+    /// Index once, then keep up with the store. Called at launch so the first ⌘⇧C is instant.
     func start() {
         refresh()
         watch()

@@ -1067,6 +1067,15 @@ class AppDelegate: NSObject,
     /// Ghostty hands plain and modified Return to the terminal surface before any window handler
     /// sees it — the same reason the ⌥Tab experiment never fired. A menu key equivalent is
     /// dispatched ahead of both.
+    /// Custom fork: every Claude Code conversation on disk, grouped by day and searchable, ⌘⇧C.
+    ///
+    /// Neither `claude --resume`'s picker nor the per-tab Revive item can answer "what was I
+    /// working on yesterday": the picker is a flat list of ids, and Revive only knows the sessions
+    /// its hook watched live. See ADR-0006.
+    @IBAction func showClaudeSessions(_ sender: Any?) {
+        ClaudeSessionsController.shared.toggle()
+    }
+
     @IBAction func toggleSessionNotes(_ sender: Any?) {
         SessionNotesController.shared.toggle()
     }

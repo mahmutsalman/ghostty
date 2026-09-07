@@ -1,0 +1,303 @@
+import SwiftUI
+
+/// Custom fork (Slice 8): the Claude Sessions list. A search field, then one section per day,
+/// newest first, each row carrying enough of the conversation to recognise it without opening it.
+struct ClaudeSessionsView: View {
+    @EnvironmentObject private var viewModel: ClaudeSessionsViewModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            ClaudeSessionsQuery(query: $viewModel.query) { event in
+                switch event {
+                case .exit: ClaudeSessionsController.shared.hide()
+                case .submit: viewModel.resumeSelected(in: .newTab)
+                case .move(.up): viewModel.moveSelection(by: -1)
+                case .move(.down): viewModel.moveSelection(by: 1)
+                case .move: break
+                }
+            }
+            Divider()
+            list
+            Divider()
+            footer
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { viewModel.refresh() }
+    }
+
+    // MARK: - Chrome
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Claude Sessions")
+                .font(.system(size: 15, weight: .semibold))
+            Text(countLabel)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        // Leaves room for the traffic lights, which sit over the content with .fullSizeContentView.
+        .padding(.leading, 78)
+        .padding(.trailing, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var countLabel: String {
+        let shown = viewModel.visibleSessions.count
+        if shown == viewModel.totalCount {
+            return shown == 1 ? "1 conversation" : "\(shown) conversations"
+        }
+        return "\(shown) of \(viewModel.totalCount)"
+    }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            hint("↩", "new tab")
+            hint("⌘↩", "new window")
+            hint("⌥↩", "this tab")
+            hint("⌘C", "copy command")
+            hint("esc", "close")
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func hint(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(key)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(nsColor: .quaternaryLabelColor)))
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - The list
+
+    @ViewBuilder
+    private var list: some View {
+        if viewModel.sections.isEmpty {
+            VStack(spacing: 6) {
+                Text(viewModel.totalCount == 0
+                     ? "No Claude Code conversations on disk"
+                     : "No conversation matches “\(viewModel.query)”")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                if viewModel.totalCount == 0 {
+                    Text("Transcripts live in ~/.claude/projects")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(viewModel.sections) { section in
+                            SwiftUI.Section {
+                                ForEach(section.sessions) { session in
+                                    ClaudeSessionRow(
+                                        session: session,
+                                        isSelected: viewModel.selectedID == session.id,
+                                        isLive: viewModel.liveIDs.contains(session.id))
+                                    .id(session.id)
+                                    .onTapGesture(count: 2) {
+                                        viewModel.selectedID = session.id
+                                        viewModel.resumeSelected(in: .newTab)
+                                    }
+                                    .onTapGesture {
+                                        viewModel.selectedID = session.id
+                                    }
+                                }
+                            } header: {
+                                sectionHeader(section.title)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 8)
+                }
+                .onChange(of: viewModel.selectedID) { id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) }
+                }
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+// MARK: - A row
+
+/// One conversation: what it was called, when it was last touched, where it ran, and the last thing
+/// each side said. The last two lines are what make a row recognisable — a title alone is often
+/// ambiguous between two sessions on the same subject.
+struct ClaudeSessionRow: View {
+    let session: ClaudeTranscriptSummary
+    let isSelected: Bool
+    let isLive: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(session.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                if isLive { livePill }
+                Spacer(minLength: 8)
+                Text(Self.time(of: session.lastActivity))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                Text(ClaudeSessionsViewModel.relativeTime(from: session.lastActivity, to: Date()))
+                dot
+                Text((session.resumeDirectory ?? "unknown folder").abbreviatedPath)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                if let branch = session.gitBranch, !branch.isEmpty, branch != "HEAD" {
+                    dot
+                    Text(branch)
+                }
+                if let cost = session.costUSD {
+                    dot
+                    Text(String(format: "$%.2f", cost))
+                }
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.tertiary)
+
+            if let prompt = session.lastPrompt {
+                exchange(speaker: "You", text: prompt, emphasis: .secondary)
+            }
+            if let reply = session.lastAssistantText {
+                exchange(speaker: "Claude", text: reply, emphasis: .tertiary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
+                .padding(.horizontal, 8))
+        .contentShape(Rectangle())
+    }
+
+    private var livePill: some View {
+        Text("LIVE")
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Color.green))
+    }
+
+    private var dot: some View {
+        Text("·").foregroundStyle(.quaternary)
+    }
+
+    private func exchange(speaker: String, text: String, emphasis: HierarchicalShapeStyle) -> some View {
+        HStack(alignment: .top, spacing: 5) {
+            Text("\(speaker):")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.tertiary)
+            Text(Self.oneLine(text))
+                .font(.system(size: 11))
+                .foregroundStyle(emphasis)
+                .lineLimit(1)
+        }
+    }
+
+    /// Prompts and replies are multi-line markdown; a row has one line for each.
+    static func oneLine(_ text: String) -> String {
+        let collapsed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return collapsed.count > 160 ? String(collapsed.prefix(159)) + "\u{2026}" : collapsed
+    }
+
+    /// 🔴 Transcripts record UTC (`…Z`); this renders in his own timezone. Without that every row
+    /// would read three hours early.
+    static func time(of date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - The search field
+
+/// The query field, modelled on `CommandPaletteQuery`: arrow keys and Return have to work *while
+/// the caret is in the field*, which is the hard case, and this is the pattern already proven to do
+/// it at this app's deployment target.
+private struct ClaudeSessionsQuery: View {
+    @Binding var query: String
+    var onEvent: (KeyboardEvent) -> Void
+    @FocusState private var isFocused: Bool
+
+    enum KeyboardEvent {
+        case exit
+        case submit
+        case move(MoveCommandDirection)
+    }
+
+    var body: some View {
+        ZStack {
+            // Zero-sized buttons so ⌃P/⌃N move the selection too, exactly as the command palette
+            // does it — a `TextField` consumes those before any handler sees them.
+            Group {
+                Button { onEvent(.move(.up)) } label: { Color.clear }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.init("p"), modifiers: [.control])
+                Button { onEvent(.move(.down)) } label: { Color.clear }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.init("n"), modifiers: [.control])
+            }
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.tertiary)
+                TextField("Search titles, prompts, replies, folders…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .focused($isFocused)
+                    .onExitCommand { onEvent(.exit) }
+                    .onMoveCommand { onEvent(.move($0)) }
+                    .onSubmit { onEvent(.submit) }
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 40)
+        }
+        .onAppear {
+            // The hop to the next loop is load-bearing; see the same comment in CommandPalette.
+            DispatchQueue.main.async { isFocused = true }
+        }
+    }
+}

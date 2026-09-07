@@ -238,6 +238,25 @@ struct ClaudeTranscriptTests {
             from: cwds, transcriptDirectoryName: "-Users-someone-else") == nil)
     }
 
+    /// 🔴 A session whose first message carried pasted images pushes its launch directory past the
+    /// head window, and one that `cd`s deeper never records it again. Walking up from a path it did
+    /// record recovers 25 of the 28 transcripts where nothing matches directly.
+    @Test func theLaunchDirectoryIsRecoveredByWalkingUpFromADeeperCwd() throws {
+        // Everything this session recorded is below where it started.
+        let cwds = ["/Users/mahmutsalman/Documents/MyCodingProjects/Projects/EfficiencApps3/ghostty"]
+        #expect(ClaudeTranscriptParser.resumeDirectory(
+            from: cwds, transcriptDirectoryName: "-Users-mahmutsalman") == "/Users/mahmutsalman")
+        #expect(ClaudeTranscriptParser.resumeDirectory(
+            from: cwds,
+            transcriptDirectoryName: "-Users-mahmutsalman-Documents-MyCodingProjects-Projects")
+            == "/Users/mahmutsalman/Documents/MyCodingProjects/Projects")
+        // An unrelated directory is still not guessed at.
+        #expect(ClaudeTranscriptParser.resumeDirectory(
+            from: cwds, transcriptDirectoryName: "-Users-someone-else") == nil)
+        #expect(ClaudeTranscriptParser.resumeDirectory(
+            from: [], transcriptDirectoryName: "-Users-mahmutsalman") == nil)
+    }
+
     @Test func theFlattenedDirectoryNameIsOnlyEverComputedForwards() throws {
         // `/`, `.` and `_` all become `-`, which is why this mapping must never be inverted:
         // `-Users-x-blender-parallel-test-job-02` could be any of several real paths.

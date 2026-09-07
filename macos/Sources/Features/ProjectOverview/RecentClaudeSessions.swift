@@ -12,7 +12,7 @@ import OSLog
 /// not a guess about which tab owned them, and it is not the `--resume` picker either.
 ///
 /// Since Slice 8 this file no longer reads the store — `ClaudeTranscriptIndex` does, once, for the
-/// whole store, and this is the directory-scoped view of it. The full list lives in ⌘⇧J.
+/// whole store, and this is the directory-scoped view of it. The full list lives in ⌘⇧C.
 enum RecentClaudeSessions {
     /// How much of a transcript to read at a time looking for its first human sentence, and how
     /// far in to give up.
@@ -26,15 +26,24 @@ enum RecentClaudeSessions {
 
     /// Claude Code stores a directory's transcripts under a flattened form of its path:
     /// `/Users/mahmutsalman` -> `-Users-mahmutsalman`.
-    static func transcriptDirectory(forPath path: String) -> URL {
+    ///
+    /// 🔴 Forward only. `/`, `.` and `_` all become `-`, so the mapping is not invertible: the real
+    /// directory `-Users-x-blender-parallel-test-job-02` came from `~/blender-parallel-test/job-02`,
+    /// where one of those dashes was a slash and one was a literal dash. Anything that needs the
+    /// real path must find a candidate and flatten it forwards to compare.
+    static func flattenedDirectoryName(forPath path: String) -> String {
         var flattened = ""
         for ch in path {
             flattened.append(ch == "/" || ch == "." || ch == "_" ? "-" : ch)
         }
-        return FileManager.default
+        return flattened
+    }
+
+    static func transcriptDirectory(forPath path: String) -> URL {
+        FileManager.default
             .homeDirectoryForCurrentUser
             .appendingPathComponent(".claude/projects")
-            .appendingPathComponent(flattened)
+            .appendingPathComponent(flattenedDirectoryName(forPath: path))
     }
 
     /// The stored conversations for a directory, newest first.

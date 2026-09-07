@@ -377,6 +377,12 @@
                                     <action selector="toggleSessionNotes:" target="bbz-4X-AYv" id="pNt-Ac-Nt2"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Claude Sessions" keyEquivalent="C" id="cSw-Mn-Cs1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="showClaudeSessions:" target="bbz-4X-AYv" id="cSw-Ac-Cs2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Next Session Image" keyEquivalent="b" id="nSI-Mn-Im1">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                                 <connections>

@@ -879,9 +879,11 @@ extension TerminalWindow {
         // What this tab is known to have hosted...
         let recorded = ClaudeSessionRegistry.shared.sessions(for: target)
 
-        // ...and, behind it, what Claude Code has stored for this tab's directory. The recorded
-        // list is empty for every tab that predates the hook — including, on the first run, all of
-        // them — so without this the menu would have nothing to show until tomorrow.
+        // ...and, behind it, the newest conversation Claude Code has stored for this tab's
+        // directory. The recorded list is empty for every tab that predates the hook — including,
+        // on the first run, all of them — so without this a restored tab would offer nothing. Only
+        // the first is used: it is a weaker claim (it ran in this folder, not necessarily in this
+        // tab) and one weak offer is useful where five arbitrary ones were not.
         let recent: [ClaudeSessionRef]
         if let pwd = ClaudeSessionRegistry.workingDirectory(of: target) {
             // Exclude conversations that are live in some other tab: resuming one would put a
@@ -903,26 +905,19 @@ extension TerminalWindow {
         item.representedObject = ReviveClaudeRequest(window: target, sessionID: newest.id)
         item.setImageIfDesired(systemSymbolName: "arrow.clockwise")
 
-        // Everything else hangs off a submenu, so the common case stays a single click and the
-        // rare case still does not need the picker.
+        // Any other conversation THIS TAB hosted hangs off a submenu, so the common case stays a
+        // single click.
+        //
+        // 🔴 What used to be here too was an "Others in this folder" section — up to five more
+        // transcripts from the tab's directory. It had to go: every one of his sessions runs from
+        // `~`, so "this folder" was one bucket holding everything, and the five it picked were
+        // effectively arbitrary. Browsing all of them is ⌘⇧J's job, where they are grouped by day
+        // and searchable. This menu makes only the claim it can actually support: what ran here.
         let remainingRecorded = Array(recorded.dropFirst())
-        let remainingRecent = recorded.isEmpty ? Array(recent.dropFirst()) : recent
-
-        if !remainingRecorded.isEmpty || !remainingRecent.isEmpty {
+        if !remainingRecorded.isEmpty {
             let submenu = NSMenu()
             for session in remainingRecorded {
                 submenu.addItem(makeReviveSubmenuItem(for: session, in: target))
-            }
-            if !remainingRecent.isEmpty {
-                // Labelled, because these are a weaker claim: they ran in this folder, not
-                // necessarily in this tab.
-                if !remainingRecorded.isEmpty { submenu.addItem(.separator()) }
-                let header = NSMenuItem(title: "Others in this folder", action: nil, keyEquivalent: "")
-                header.isEnabled = false
-                submenu.addItem(header)
-                for session in remainingRecent {
-                    submenu.addItem(makeReviveSubmenuItem(for: session, in: target))
-                }
             }
             item.submenu = submenu
         }
@@ -941,11 +936,17 @@ extension TerminalWindow {
     }
 
     private static func reviveTitle(for session: ClaudeSessionRef) -> String {
-        guard let label = session.label, !label.isEmpty else {
-            return "Revive Claude Session"
-        }
-        // Tab titles can be long; the menu should not stretch across the screen.
-        let trimmed = label.count > 44 ? String(label.prefix(43)) + "\u{2026}" : label
+        // The transcript's own `ai-title` first. What the registry recorded is whatever the tab was
+        // called at the time, which for a tab he had not looked at in hours is his opening sentence
+        // — the source of `Revive "we have ghosty kinesin app.[Image #1] [Imag…"`.
+        let label = ClaudeTranscriptIndex.shared.title(forSessionID: session.id)
+            ?? session.label
+            ?? ""
+        guard !label.isEmpty else { return "Revive Claude Session" }
+
+        // Titles can be long; the menu should not stretch across the screen.
+        let collapsed = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let trimmed = collapsed.count > 44 ? String(collapsed.prefix(43)) + "\u{2026}" : collapsed
         return "Revive \u{201C}\(trimmed)\u{201D}"
     }
 

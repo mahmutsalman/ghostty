@@ -8,13 +8,12 @@ import OSLog
 /// — or a tab whose `claude` was started somewhere the hook could not see — has no binding at all.
 ///
 /// Rather than show nothing, the menu offers what is *provable* from disk: the conversations that
-/// ran in this tab's working directory, with their own first words as labels. That is not a guess
-/// about which tab owned them, and it is not the `--resume` picker either — it is a short, named,
-/// directory-scoped list.
+/// ran in this tab's working directory, each under the name the conversation gave itself. That is
+/// not a guess about which tab owned them, and it is not the `--resume` picker either.
+///
+/// Since Slice 8 this file no longer reads the store — `ClaudeTranscriptIndex` does, once, for the
+/// whole store, and this is the directory-scoped view of it. The full list lives in ⌘⇧J.
 enum RecentClaudeSessions {
-    /// Skip transcripts smaller than this: a session opened and abandoned is noise.
-    private static let minimumBytes = 2_000
-
     /// How much of a transcript to read at a time looking for its first human sentence, and how
     /// far in to give up.
     ///
@@ -40,40 +39,29 @@ enum RecentClaudeSessions {
 
     /// The stored conversations for a directory, newest first.
     ///
+    /// Now a thin read of `ClaudeTranscriptIndex`, which has already scanned the whole store. The
+    /// directory listing, the mtime sort and the byte floor that used to live here are gone — each
+    /// of them was wrong in a way that showed: the sort because dozens of transcripts share an
+    /// mtime, the floor because it ate three real conversations while missing the junk one.
+    ///
+    /// 🔴 Stays synchronous. It is called while an `NSMenu` is being built, which cannot await.
+    ///
     /// - Parameter excluding: ids already offered from the tab's own recorded history, so the menu
     ///   never lists the same conversation twice.
+    @MainActor
     static func sessions(
         forPath path: String,
         excluding: Set<String> = [],
         limit: Int = 5
     ) -> [ClaudeSessionRef] {
-        let dir = transcriptDirectory(forPath: path)
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles])
-        else { return [] }
-
-        let candidates: [(URL, Date)] = names.compactMap { url in
-            guard url.pathExtension == "jsonl" else { return nil }
-            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-                  let modified = values.contentModificationDate,
-                  (values.fileSize ?? 0) >= minimumBytes
-            else { return nil }
-            let id = url.deletingPathExtension().lastPathComponent
-            guard !excluding.contains(id), UUID(uuidString: id) != nil else { return nil }
-            return (url, modified)
-        }
-
-        return candidates
-            .sorted { $0.1 > $1.1 }
-            .prefix(limit)
-            .map { url, modified in
+        ClaudeTranscriptIndex.shared
+            .sessions(inDirectory: path, excluding: excluding, limit: limit)
+            .map { summary in
                 ClaudeSessionRef(
-                    id: url.deletingPathExtension().lastPathComponent,
-                    label: firstHumanSentence(in: url),
-                    cwd: path,
-                    recordedAt: modified)
+                    id: summary.id,
+                    label: summary.title,
+                    cwd: summary.resumeDirectory ?? path,
+                    recordedAt: summary.lastActivity)
             }
     }
 

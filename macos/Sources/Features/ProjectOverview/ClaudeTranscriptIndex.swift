@@ -421,6 +421,33 @@ final class ClaudeTranscriptIndex: ObservableObject {
 
     private init() {}
 
+    // MARK: - Synchronous reads
+
+    /// The conversation's own title for an id learned somewhere else — the `SessionStart` hook,
+    /// say, which records a session id but only ever saw the tab's title as its label.
+    ///
+    /// Synchronous on purpose: an `NSMenu` is built on the main thread while the user is holding
+    /// the mouse down, and cannot await anything. It answers from the last completed scan, which
+    /// exists because indexing starts at launch.
+    func title(forSessionID id: String) -> String? {
+        sessions.first { $0.id == id }?.title
+    }
+
+    /// The conversations Claude Code started in a directory, newest first.
+    func sessions(
+        inDirectory path: String,
+        excluding: Set<String> = [],
+        limit: Int = 5
+    ) -> [ClaudeTranscriptSummary] {
+        sessions
+            .lazy
+            .filter { $0.resumeDirectory == path && !excluding.contains($0.id) }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    // MARK: - Lifecycle
+
     /// Index once, then keep up with the store. Called at launch so the first ⌘⇧J is instant.
     func start() {
         refresh()

@@ -62,12 +62,16 @@ final class ClaudeSessionsViewModel: ObservableObject {
         selectedID = visible.first
     }
 
-    // MARK: - Filtering and grouping (pure, so they can be tested)
+    // MARK: - Filtering and grouping
+
+    // `nonisolated` because none of these touch the view model's state. They are pure
+    // functions of their arguments, which is what lets the tests call them directly instead of
+    // standing up a view model bound to his real transcript store.
 
     /// Matches on everything a row displays. Searching for "emote" has to find
     /// `undadasun-emote-sun-upgrade`, and searching for a phrase he remembers typing has to find
     /// the conversation he typed it in.
-    static func matches(_ session: ClaudeTranscriptSummary, query: String) -> Bool {
+    nonisolated static func matches(_ session: ClaudeTranscriptSummary, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return true }
         let haystack = [
@@ -85,7 +89,7 @@ final class ClaudeSessionsViewModel: ObservableObject {
     ///
     /// 🔴 `now` and `calendar` are parameters, not `Date()` and `.current`. A test that reads the
     /// clock itself passes all afternoon and fails at midnight.
-    static func group(
+    nonisolated static func group(
         _ sessions: [ClaudeTranscriptSummary],
         now: Date,
         calendar: Calendar
@@ -111,12 +115,12 @@ final class ClaudeSessionsViewModel: ObservableObject {
         }
     }
 
-    static func dayKey(for date: Date, calendar: Calendar) -> String {
+    nonisolated static func dayKey(for date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    static func sectionTitle(for date: Date, now: Date, calendar: Calendar) -> String {
+    nonisolated static func sectionTitle(for date: Date, now: Date, calendar: Calendar) -> String {
         if calendar.isDateInToday(date) { return "Today" }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
 
@@ -140,7 +144,7 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// "just now", "18 min ago", "5h ago", "3d ago". Hand-rolled rather than
     /// `RelativeDateTimeFormatter` so it is cheap enough to call per row and testable without a
     /// locale.
-    static func relativeTime(from date: Date, to now: Date) -> String {
+    nonisolated static func relativeTime(from date: Date, to now: Date) -> String {
         let seconds = Int(now.timeIntervalSince(date))
         switch seconds {
         case ..<60: return "just now"
@@ -163,14 +167,17 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// Move the selection, crossing section boundaries — the list reads as one list even though it
     /// is drawn as several.
     func moveSelection(by offset: Int) {
-        let rows = visibleSessions
-        guard !rows.isEmpty else { return }
-        guard let current = selectedID, let index = rows.firstIndex(where: { $0.id == current }) else {
-            selectedID = rows.first?.id
-            return
-        }
-        let next = min(max(index + offset, 0), rows.count - 1)
-        selectedID = rows[next].id
+        selectedID = Self.selection(after: selectedID, in: visibleSessions.map(\.id), by: offset)
+    }
+
+    /// 🔴 Pure, and operating on the flattened row order, which is the whole point: the rows are
+    /// drawn in per-day sections, and a ↓ on the last row of one day has to land on the first row
+    /// of the next. Clamped rather than wrapped — arriving back at the top from the bottom loses
+    /// your place in a list this long.
+    nonisolated static func selection(after current: String?, in rows: [String], by offset: Int) -> String? {
+        guard !rows.isEmpty else { return nil }
+        guard let current, let index = rows.firstIndex(of: current) else { return rows.first }
+        return rows[min(max(index + offset, 0), rows.count - 1)]
     }
 
     // MARK: - Actions

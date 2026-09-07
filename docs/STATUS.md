@@ -1,6 +1,6 @@
 # Status — Ghostty Kinesin (custom fork)
 
-**Last updated**: 2026-08-22
+**Last updated**: 2026-09-07
 **State**: shipped and in daily use. `/Applications/Ghostty Kinesin.app` replaced the official
 Ghostty; it is Mahmut's terminal now.
 
@@ -32,10 +32,17 @@ reopens the Claude session.
 | `⌃Tab` / `⌃⇧Tab` | same, built in |
 | `⌘B` / `⌘⇧B` | previous / next image for this tab |
 | `⌘⇧O`, `⌘V` | the grid, and paste an image onto the selected card |
+| `⌘⇧C` | Claude Sessions — every conversation on disk, by day, searchable |
+| `⌘⇧↩` | project notes panel |
 
-🔴 Two rules learned the hard way: **shortcuts must be ⌘-based menu items** (Ghostty gives Tab and
+🔴 Three rules learned the hard way: **shortcuts must be ⌘-based menu items** (Ghostty gives Tab and
 arrows to the terminal surface before any window handler sees them — ⌥Tab was built, never fired,
-and was removed), and **never bind punctuation** on this machine's keyboard layout.
+and was removed); **never bind punctuation** on this machine's keyboard layout; and 🔴 **check
+`ghostty +list-keybinds` before choosing a key, not `grep src/config/`**. Claude Sessions was built
+on ⌘⇧J, which is a Ghostty *default* (`write_screen_file`) — the surface claimed the key, the menu
+item never fired, and the source grep that was supposed to catch it found nothing because the
+defaults are not literal strings there. `+list-keybinds` asks the built app and answers correctly.
+For the record it leaves `aceiklnqrsuxy` free for `⌘⇧`.
 
 ## Config it depends on
 
@@ -46,6 +53,14 @@ font-size = 16                  # stock 13 + three Cmd-+ presses
 keybind = super+shift+left=previous_tab
 keybind = super+shift+right=next_tab
 ```
+
+Outside the repo, and the feature degrades silently without them:
+
+- `~/.claude/hooks/record-tab-session.sh`, registered under `SessionStart` in
+  `~/.claude/settings.json` — the only way a tab can know which conversation ran in it (ADR-0005).
+- 🔴 `"cleanupPeriodDays": 3650` in `~/.claude/settings.json`. **Claude Code deletes transcripts on
+  a timer, default 30 days.** Set 2026-09-07; before that the oldest surviving transcript was 34
+  days old. ⌘⇧C can only show what the store still has.
 
 ## Backed up
 
@@ -64,9 +79,52 @@ mirror — merge **upstream → custom/features**, never the reverse.
 
 ## Decisions
 
+- ADR-0006 — a window over the whole transcript store, and why it does not contradict 0005
+- ADR-0005 — revive a tab's Claude session, keyed by tab and never by tty
 - ADR-0004 — the app never deletes a session image
 - ADR-0003 — per-tab background image via `ghostty_surface_update_config`, no Zig changes
 - ADR-0002 — active-tab colour via the ProjectTwitch file bridge
+
+## 2026-09-07 — Claude sessions: revive a tab, and browse them all
+
+Two slices, both in daily use. See ADR-0005 and ADR-0006.
+
+**Revive, per tab (⌘-right-click a tab).** A `SessionStart` hook writes `tty -> session id` to
+`~/.claude/tab-sessions.json`; `ClaudeSessionRegistry` watches it and, while the tab is alive,
+translates the tty into a durable `SessionKey`. 🔴 The tty is never persisted — macOS recycles tty
+numbers, and a stale one would revive one tab's conversation into another. `projects.json` went to
+schema **v6**.
+
+**Claude Sessions (⌘⇧C).** Every conversation Claude Code still has on disk — 156 of them — grouped
+by day, searchable, each row showing the conversation's own `ai-title`, the last thing he said and
+the last thing Claude said. ↩ resumes in a new tab, ⌘↩ in a new window, ⌥↩ in the current tab,
+⌘C copies the command. Live conversations are marked and refuse to resume.
+
+The whole store is 1.7 GB and indexes in **~240 ms**, by reading 64 KB from the front and 256 KB
+from the back of each transcript — or the whole file when those two windows would meet, which is
+what stops a title buried mid-file from being missed.
+
+What the measurements changed:
+
+- **mtime is unusable for ordering** — 48 of 162 transcripts share one with another file, nine at
+  `Sep 7 02:09`. Order comes from the timestamps inside the transcript.
+- **`ai-title` exists in 154 of 156** and nothing read it. It is why the menu used to say
+  `Revive "we have ghosty kinesin app.[Image #1] [Imag…"` and now says
+  `Revive "obs-recording-scene-switch-fix"`.
+- **No minimum file size.** The old 2 000-byte floor caught nothing (the junk transcript is 2 098
+  bytes) and a floor high enough to catch it eats three real conversations of 839/1 653/1 656 bytes.
+- **"Others in this folder" is gone.** All his sessions run from `~`, so it was one bucket holding
+  everything and the five it showed were arbitrary.
+- **The launch directory needs an ancestor walk** — a session that opens with pasted images pushes
+  its first `user` record past the head window. 25 of 28 unmatched transcripts recover that way.
+
+25 unit tests in `macos/Tests/ProjectOverview/`, and the whole thing verified by operating a
+PID-isolated copy: ⌘⇧C listed 156 conversations newest-first with LIVE pills on the three that were
+running, search narrowed it, and ↩ produced a new tab running
+`claude --resume 39d50c75-…` under `-/bin/zsh` with cwd `/Users/mahmutsalman`.
+
+⚠️ `bin/sign-and-install` still copies "resume the newest transcript" to the clipboard before a
+quit. ⌘⇧C supersedes that; the line can go next time it is touched.
 
 ## 2026-08-22 (evening) — session backgrounds: motion
 
@@ -88,9 +146,10 @@ Shipped, installed as build 17471, all pushed to `origin/custom/features`.
   processes reliably; see `CLAUDE.local.md`.
 
 ### Deferred
-- Per-tab Claude session resume. Researched, not built: Claude keys transcripts by *launch*
-  directory, and 167 of Mahmut's sessions sit in two buckets (`~`, `…/Projects`), so `--continue`
-  is ambiguous. He is changing habit to `cd <project>` first, which removes the need. Revisit only
-  if picking from `claude --resume` still annoys.
+- ~~Per-tab Claude session resume.~~ **Built 2026-09-07** — see below. The reasoning recorded here
+  ("he is changing habit to `cd <project>` first, which removes the need") turned out to be the
+  wrong conclusion from a right observation: the sessions really are all in two buckets, and that is
+  exactly why a *directory* can never identify one. The answer was a list of titled conversations,
+  not a change of habit.
 - Watermark opacity slider (`SessionImageOpacity` default, currently 0.15).
 - The 10% project-colour wash now competes with the image; consider dialling to 0.

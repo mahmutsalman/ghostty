@@ -242,6 +242,12 @@ class AppDelegate: NSObject,
         // a tab restored after a shutdown can offer to bring its conversation back.
         ClaudeSessionRegistry.shared.start()
 
+        // Custom fork: index every conversation Claude Code still has on disk. The registry above
+        // only knows the ones it watched live; this reads the store itself, which is the only place
+        // a session that died in a shutdown still exists. Indexed in the background at launch so
+        // the first use is instant.
+        ClaudeTranscriptIndex.shared.start()
+
         // Start our update checker.
         updateController.startUpdater()
 

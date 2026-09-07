@@ -79,7 +79,9 @@ enum RecentClaudeSessions {
 
     /// The conversation's opening words — the only human-readable handle these files carry, because
     /// Claude Code writes no summary record into a transcript.
-    private static func firstHumanSentence(in url: URL) -> String? {
+    /// Exposed to `ClaudeTranscriptScanner`, which uses it as the last rung of its label
+    /// fallback chain for the handful of transcripts Claude Code never titled.
+    static func firstHumanSentence(in url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
 

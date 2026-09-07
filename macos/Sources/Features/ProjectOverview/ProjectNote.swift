@@ -37,7 +37,12 @@ struct ProjectNoteDocument: Codable {
     /// needed one: `flush()` re-encodes the whole document, so a v4 binary would silently strip the
     /// new fields from every session on its next write. The `schemaVersion >` guard makes the older
     /// build refuse to write instead.
-    static let currentVersion = 5
+    ///
+    /// v6 added `claudeSessions` — which Claude Code conversation last ran in a tab, so it can be
+    /// revived after a restart. Optional and v5 files decode unchanged, but the bump is required
+    /// for the same reason v3 and v5 needed one: `flush()` re-encodes the whole document, so a v5
+    /// binary would strip the recorded sessions from every entry on its next write.
+    static let currentVersion = 6
 
     var schemaVersion: Int = ProjectNoteDocument.currentVersion
 
@@ -85,6 +90,13 @@ struct ProjectNote: Codable {
     /// be colored right now. Raw value of `TerminalTabColor`.
     var pinnedColor: Int?
 
+    /// The Claude Code conversations this session has hosted, newest first, capped at
+    /// `ProjectNoteStore.claudeSessionHistoryLimit`.
+    ///
+    /// Recorded live by `ClaudeSessionRegistry` while the tab is running, because after a restart
+    /// the tty that identified it has been recycled and the mapping can no longer be recovered.
+    var claudeSessions: [ClaudeSessionRef] = []
+
     /// True when there is nothing worth persisting — used to prune empty entries instead of
     /// accumulating a key for every directory the overview has ever seen.
     ///
@@ -92,11 +104,34 @@ struct ProjectNote: Codable {
     /// any note that reports empty. A session that has images but no text must never be pruned.
     /// `activeAttachmentID` is deliberately not consulted — with no attachments there is nothing
     /// for it to point at, and the note should prune.
+    /// 🔴 `claudeSessions.isEmpty` is load-bearing for the same reason as `attachments`: a tab
+    /// whose only content is a recorded conversation would otherwise be pruned by `flush()` and
+    /// lose exactly the thing "Revive Claude Session" needs.
     var isEmpty: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && attachments.isEmpty
             && pinnedColor == nil
+            && claudeSessions.isEmpty
     }
+
+    /// Content a human put here, as opposed to bookkeeping. The overview's rescue row lists these:
+    /// a tab that merely ran `claude` once is not something to offer rescuing.
+    var hasRescuableContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+    }
+}
+
+/// A Claude Code conversation that ran in a tab.
+///
+/// The id is Claude Code's own session id — the argument to `claude --resume`. The label is the
+/// tab's title at the time it was last seen, which for a Claude Code tab is the conversation's
+/// summary ("✳ getOrDefault question") and is the only human-readable handle on a bare UUID.
+struct ClaudeSessionRef: Codable, Identifiable, Equatable {
+    /// Claude Code's session id.
+    var id: String
+    var label: String?
+    var cwd: String?
+    var recordedAt: Date
 }
 
 /// A voice memo or image attached to a project note.

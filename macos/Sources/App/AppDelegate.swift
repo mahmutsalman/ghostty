@@ -238,6 +238,10 @@ class AppDelegate: NSObject,
         // config reload, which pushes the app config to every surface and wipes them.
         SessionBackgroundController.shared.start()
 
+        // Custom fork (Slice 7): learn which Claude Code conversation is running in which tab, so
+        // a tab restored after a shutdown can offer to bring its conversation back.
+        ClaudeSessionRegistry.shared.start()
+
         // Start our update checker.
         updateController.startUpdater()
 
@@ -427,6 +431,10 @@ class AppDelegate: NSObject,
         // so remove them all now. In the future we may want to be
         // more selective and only remove surface-targeted notifications.
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+
+        // Custom fork (Slice 7): last chance to record what is running in each tab, and the point
+        // at which tab titles are at their most descriptive. Must run BEFORE the flush below.
+        ClaudeSessionRegistry.shared.sweep()
 
         // Custom fork (Slice 6): note edits are debounced, so ⌘Q within the debounce window would
         // otherwise lose whatever was just typed into the Project Overview.

@@ -261,6 +261,11 @@ class TerminalWindow: NSWindow {
             // watermark after anything else has pushed a config at these surfaces.
             guard let self else { return }
             SessionBackgroundController.shared.apply(to: self)
+
+            // Custom fork (Slice 7): note which Claude Code conversation lives in this tab. The
+            // file watcher catches a `claude` started here; this catches the tab title becoming
+            // descriptive a few seconds later.
+            ClaudeSessionRegistry.shared.record(for: self)
         }
     }
 
@@ -753,6 +758,7 @@ extension TerminalWindow {
     private static let tabColorSeparatorIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.tabColorSeparator")
 
     private static let tabColorPaletteIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.tabColorPalette")
+    private static let reviveClaudeMenuItemIdentifier = NSUserInterfaceItemIdentifier("com.mitchellh.ghostty.reviveClaudeSessionMenuItem")
 
     func configureTabContextMenuIfNeeded(_ menu: NSMenu) {
         guard isTabContextMenu(menu) else { return }
@@ -805,12 +811,18 @@ extension TerminalWindow {
         menu.removeItems(withIdentifiers: [
             Self.tabColorSeparatorIdentifier,
             Self.changeTitleMenuItemIdentifier,
-            Self.tabColorPaletteIdentifier
+            Self.tabColorPaletteIdentifier,
+            Self.reviveClaudeMenuItemIdentifier
         ])
 
         let separator = NSMenuItem.separator()
         separator.identifier = Self.tabColorSeparatorIdentifier
         menu.addItem(separator)
+
+        // Revive Claude Session
+        if let reviveItem = makeReviveClaudeMenuItem(for: target?.window as? TerminalWindow) {
+            menu.addItem(reviveItem)
+        }
 
         // Rename Tab...
         let changeTitleItem = NSMenuItem(title: "Rename Tab...", action: #selector(TerminalWindow.renameTabFromContextMenu(_:)), keyEquivalent: "")
@@ -828,6 +840,136 @@ extension TerminalWindow {
             (target?.window as? TerminalWindow)?.tabColor = color
         }
         menu.addItem(paletteItem)
+    }
+}
+
+// MARK: - Revive Claude Session
+
+/// Carries which conversation to revive into which tab. A class because `NSMenuItem`'s
+/// `representedObject` is what survives the menu being rebuilt on every open.
+private final class ReviveClaudeRequest: NSObject {
+    let window: NSWindow
+    let sessionID: String
+
+    init(window: NSWindow, sessionID: String) {
+        self.window = window
+        self.sessionID = sessionID
+    }
+}
+
+extension TerminalWindow {
+    /// Build the "Revive Claude Session" item for a tab, or `nil` when the tab has never hosted one.
+    ///
+    /// Three states, because a menu item that lies is worse than one that is absent:
+    ///   * a `claude` is running there now  -> shown disabled, saying so. Typing a resume command
+    ///     into a live conversation would land as a prompt in it.
+    ///   * a conversation was recorded      -> enabled, titled with that conversation's own summary.
+    ///   * nothing recorded                 -> `nil`; the tab never ran `claude`.
+    fileprivate func makeReviveClaudeMenuItem(for target: TerminalWindow?) -> NSMenuItem? {
+        guard let target else { return nil }
+
+        if ClaudeSessionRegistry.shared.hasRunningClaude(in: target) {
+            let item = NSMenuItem(title: "Claude is already running in this tab", action: nil, keyEquivalent: "")
+            item.identifier = Self.reviveClaudeMenuItemIdentifier
+            item.isEnabled = false
+            item.setImageIfDesired(systemSymbolName: "arrow.clockwise")
+            return item
+        }
+
+        // What this tab is known to have hosted...
+        let recorded = ClaudeSessionRegistry.shared.sessions(for: target)
+
+        // ...and, behind it, what Claude Code has stored for this tab's directory. The recorded
+        // list is empty for every tab that predates the hook — including, on the first run, all of
+        // them — so without this the menu would have nothing to show until tomorrow.
+        let recent: [ClaudeSessionRef]
+        if let pwd = ClaudeSessionRegistry.workingDirectory(of: target) {
+            // Exclude conversations that are live in some other tab: resuming one would put a
+            // second `claude` on a conversation that is still being had.
+            let skip = Set(recorded.map(\.id)).union(ClaudeSessionRegistry.shared.runningSessionIDs())
+            recent = RecentClaudeSessions.sessions(forPath: pwd, excluding: skip)
+        } else {
+            recent = []
+        }
+
+        guard let newest = recorded.first ?? recent.first else { return nil }
+
+        let item = NSMenuItem(
+            title: Self.reviveTitle(for: newest),
+            action: #selector(TerminalWindow.reviveClaudeSessionFromContextMenu(_:)),
+            keyEquivalent: "")
+        item.identifier = Self.reviveClaudeMenuItemIdentifier
+        item.target = self
+        item.representedObject = ReviveClaudeRequest(window: target, sessionID: newest.id)
+        item.setImageIfDesired(systemSymbolName: "arrow.clockwise")
+
+        // Everything else hangs off a submenu, so the common case stays a single click and the
+        // rare case still does not need the picker.
+        let remainingRecorded = Array(recorded.dropFirst())
+        let remainingRecent = recorded.isEmpty ? Array(recent.dropFirst()) : recent
+
+        if !remainingRecorded.isEmpty || !remainingRecent.isEmpty {
+            let submenu = NSMenu()
+            for session in remainingRecorded {
+                submenu.addItem(makeReviveSubmenuItem(for: session, in: target))
+            }
+            if !remainingRecent.isEmpty {
+                // Labelled, because these are a weaker claim: they ran in this folder, not
+                // necessarily in this tab.
+                if !remainingRecorded.isEmpty { submenu.addItem(.separator()) }
+                let header = NSMenuItem(title: "Others in this folder", action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                submenu.addItem(header)
+                for session in remainingRecent {
+                    submenu.addItem(makeReviveSubmenuItem(for: session, in: target))
+                }
+            }
+            item.submenu = submenu
+        }
+
+        return item
+    }
+
+    private func makeReviveSubmenuItem(for session: ClaudeSessionRef, in target: TerminalWindow) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: Self.reviveTitle(for: session),
+            action: #selector(TerminalWindow.reviveClaudeSessionFromContextMenu(_:)),
+            keyEquivalent: "")
+        item.target = self
+        item.representedObject = ReviveClaudeRequest(window: target, sessionID: session.id)
+        return item
+    }
+
+    private static func reviveTitle(for session: ClaudeSessionRef) -> String {
+        guard let label = session.label, !label.isEmpty else {
+            return "Revive Claude Session"
+        }
+        // Tab titles can be long; the menu should not stretch across the screen.
+        let trimmed = label.count > 44 ? String(label.prefix(43)) + "\u{2026}" : label
+        return "Revive \u{201C}\(trimmed)\u{201D}"
+    }
+
+    @objc fileprivate func reviveClaudeSessionFromContextMenu(_ sender: NSMenuItem) {
+        guard let request = sender.representedObject as? ReviveClaudeRequest else { return }
+
+        // 🔴 The id comes from a file on disk written by a shell hook. Anything that is not a
+        // session id is refused rather than typed into a shell.
+        guard Self.isPlausibleSessionID(request.sessionID) else { return }
+
+        guard let controller = request.window.windowController as? BaseTerminalController,
+              let surface = controller.focusedSurface ?? Array(controller.surfaceTree).first,
+              let model = surface.surfaceModel
+        else { return }
+
+        // Show the tab being revived, otherwise the command runs somewhere the user cannot see.
+        request.window.makeKeyAndOrderFront(nil)
+
+        model.sendText("claude --resume \(request.sessionID)\r")
+    }
+
+    /// A Claude Code session id is a UUID. Nothing else may reach the shell.
+    private static func isPlausibleSessionID(_ id: String) -> Bool {
+        UUID(uuidString: id) != nil
     }
 }
 

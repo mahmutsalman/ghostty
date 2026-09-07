@@ -121,7 +121,7 @@ final class ProjectNoteStore {
     /// the one you want back is almost always the one you just lost.
     func unattachedKeys(excluding live: Set<String>) -> [String] {
         document.notes
-            .filter { !live.contains($0.key) && !$0.value.isEmpty }
+            .filter { !live.contains($0.key) && $0.value.hasRescuableContent }
             .sorted { $0.value.updatedAt > $1.value.updatedAt }
             .map(\.key)
     }
@@ -158,6 +158,40 @@ final class ProjectNoteStore {
         dirtyKeys.insert(newKey)
         dirtyKeys.insert(oldKey)
         flushNow()
+    }
+
+    /// How many past conversations a tab remembers. Enough to cover "I restarted claude twice
+    /// today"; not so many that the menu becomes the picker this feature exists to avoid.
+    static let claudeSessionHistoryLimit = 5
+
+    /// Record the Claude Code conversation running in a session's tab.
+    ///
+    /// Unlike `recordContext` this **does** create an entry for a key it has not seen: a tab with
+    /// no note and no images still needs its conversation remembered, and that is the common case
+    /// (`claude` is started in a fresh tab from `~`).
+    ///
+    /// Re-recording the same id refreshes its label rather than adding a duplicate, because the
+    /// tab title only becomes descriptive a few seconds after `claude` starts.
+    func recordClaudeSession(id: String, label: String?, cwd: String?, for key: String) {
+        var note = document.notes[key] ?? ProjectNote()
+
+        if let existing = note.claudeSessions.first, existing.id == id, existing.label == label {
+            return   // nothing changed; do not churn the file on every focus change
+        }
+
+        var sessions = note.claudeSessions.filter { $0.id != id }
+        sessions.insert(
+            ClaudeSessionRef(id: id, label: label, cwd: cwd, recordedAt: Date()),
+            at: 0)
+        if sessions.count > Self.claudeSessionHistoryLimit {
+            sessions = Array(sessions.prefix(Self.claudeSessionHistoryLimit))
+        }
+
+        note.claudeSessions = sessions
+        note.updatedAt = Date()
+        document.notes[key] = note
+        dirtyKeys.insert(key)
+        scheduleFlush()
     }
 
     /// Remember where a session lives, so an unattached entry can describe itself later.

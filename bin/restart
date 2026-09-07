@@ -1,0 +1,82 @@
+#!/bin/zsh
+# Ghostty Kinesin — quit and reopen, hands-off.
+#
+#   bin/restart
+#
+# Restores your tabs. It does NOT rebuild or install — that is bin/update. Use this when a new
+# build is already installed and you just need the app to come back around.
+#
+# ⚠️ Every Claude Code session running in Ghostty is ended. Their transcripts are safe on disk;
+# right-click a tab afterwards and pick "Revive Claude Session".
+set -euo pipefail
+
+APP="/Applications/Ghostty Kinesin.app"
+BIN="Ghostty Kinesin.app/Contents/MacOS/ghostty"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+LOG="/tmp/ghostty-restart-$STAMP.log"
+STATE="$HOME/Library/Saved Application State/com.mitchellh.ghostty.savedState"
+
+[[ -d "$APP" ]] || { echo "not installed: $APP"; exit 1; }
+
+# The work has to outlive Ghostty, because Ghostty is about to kill the shell running this script.
+HELPER="$(mktemp -t ghostty-restart).zsh"
+cat > "$HELPER" <<HELPEREOF
+#!/bin/zsh
+exec >> "$LOG" 2>&1
+echo "[\$(date +%T)] helper up (pid \$\$)"
+sleep 2
+
+# ── 1. end the Claude sessions FIRST ────────────────────────────────────────
+#
+# Not impatience — it is what makes the quit silent. Ghostty asks for confirmation only when a
+# surface's cursor is not at a shell prompt (Surface.zig:958, confirm_close_surface = .true), so a
+# tab running \`claude\` would put a dialog in front of an unattended restart and stall it there.
+# These sessions end in a restart regardless; their transcripts are already on disk.
+echo "[\$(date +%T)] ending claude sessions: \$(pgrep -x claude | tr '\n' ' ')"
+pkill -x claude 2>/dev/null || true
+sleep 3
+
+# ── 2. quit gracefully ──────────────────────────────────────────────────────
+#
+# 🔴 A real Quit AppleEvent, never a signal. SIGTERM skips AppKit's termination path, and that path
+# is what writes the saved window state — the tabs would not come back.
+echo "[\$(date +%T)] sending quit"
+osascript -e 'tell application "Ghostty Kinesin" to quit' 2>/dev/null || true
+
+for i in {1..120}; do
+  pgrep -f "$BIN" >/dev/null 2>&1 || break
+  sleep 0.5
+done
+
+if pgrep -f "$BIN" >/dev/null 2>&1; then
+  # 🔴 Deliberately NOT killed. bin/ship used to \`pkill\` here, which is the one action that
+  # guarantees the tabs are lost. Leaving the app running loses nothing: he still has his terminal.
+  echo "[\$(date +%T)] STILL RUNNING after 60s — left alone on purpose. Quit it by hand (Cmd-Q)."
+  exit 1
+fi
+echo "[\$(date +%T)] quit clean"
+
+# Evidence, not assumption: the saved state is what tab restore reads.
+if [[ -d "$STATE" ]]; then
+  echo "[\$(date +%T)] saved state written: \$(ls "$STATE" | tr '\n' ' ')"
+else
+  echo "[\$(date +%T)] WARNING: no saved state at $STATE — tabs may not restore"
+fi
+
+# ── 3. bring it back ────────────────────────────────────────────────────────
+sleep 1
+open -a "$APP"
+sleep 4
+if pgrep -f "$BIN" >/dev/null 2>&1; then
+  echo "[\$(date +%T)] reopened"
+else
+  echo "[\$(date +%T)] reopen did not take; retrying"
+  open -a "$APP" || true
+fi
+rm -f "\$0"
+HELPEREOF
+
+chmod +x "$HELPER"
+echo "==> restarting Ghostty Kinesin; log: $LOG"
+nohup "$HELPER" >/dev/null 2>&1 &
+disown

@@ -37,11 +37,28 @@ struct ClaudeSessionsView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Spacer()
+            coloredOnlyToggle
         }
         // Leaves room for the traffic lights, which sit over the content with .fullSizeContentView.
         .padding(.leading, 78)
         .padding(.trailing, 16)
         .padding(.vertical, 12)
+    }
+
+    /// Custom fork (Slice 9): the coloured conversations are the ones he marked as important.
+    private var coloredOnlyToggle: some View {
+        Button {
+            viewModel.coloredOnly.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: viewModel.coloredOnly ? "paintpalette.fill" : "paintpalette")
+                Text("Coloured only")
+            }
+            .font(.system(size: 11, weight: viewModel.coloredOnly ? .semibold : .regular))
+            .foregroundStyle(viewModel.coloredOnly ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.borderless)
+        .help("Show only conversations whose tab you coloured")
     }
 
     private var countLabel: String {
@@ -60,9 +77,32 @@ struct ClaudeSessionsView: View {
             hint("⌘C", "copy command")
             hint("esc", "close")
             Spacer()
+            openCheckedButton
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    /// Opens every ticked conversation as a tab of one new window. Only shown once something is
+    /// ticked, so the footer stays quiet for the usual one-at-a-time resume.
+    @ViewBuilder
+    private var openCheckedButton: some View {
+        if !viewModel.checkedIDs.isEmpty {
+            let count = viewModel.checkedToOpen.count
+            Button("Clear") { viewModel.checkedIDs = [] }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+            Button {
+                viewModel.openCheckedInNewWindow()
+            } label: {
+                Text(count == 1 ? "Open 1 in new window" : "Open \(count) in new window")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(count == 0)
+            .help("Each ticked conversation becomes a tab of one new window. LIVE ones are skipped.")
+        }
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
@@ -88,6 +128,8 @@ struct ClaudeSessionsView: View {
             VStack(spacing: 6) {
                 Text(viewModel.totalCount == 0
                      ? "No Claude Code conversations on disk"
+                     : viewModel.coloredOnly && viewModel.query.isEmpty
+                     ? "No coloured conversations yet. Colour a tab running claude."
                      : "No conversation matches “\(viewModel.query)”")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
@@ -108,7 +150,10 @@ struct ClaudeSessionsView: View {
                                     ClaudeSessionRow(
                                         session: session,
                                         isSelected: viewModel.selectedID == session.id,
-                                        isLive: viewModel.liveIDs.contains(session.id))
+                                        isLive: viewModel.liveIDs.contains(session.id),
+                                        isChecked: viewModel.checkedIDs.contains(session.id),
+                                        tabColor: viewModel.colors[session.id],
+                                        onToggleCheck: { viewModel.toggleChecked(session.id) })
                                     .id(session.id)
                                     .onTapGesture(count: 2) {
                                         viewModel.selectedID = session.id
@@ -153,10 +198,52 @@ struct ClaudeSessionRow: View {
     let session: ClaudeTranscriptSummary
     let isSelected: Bool
     let isLive: Bool
+    var isChecked: Bool = false
+    /// Custom fork (Slice 9): the colour of the tab this conversation last ran in, if he gave it one.
+    var tabColor: TerminalTabColor?
+    var onToggleCheck: (() -> Void)?
+
+    private var swatch: Color? { tabColor?.displayColor.map { Color(nsColor: $0) } }
 
     var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let onToggleCheck {
+                Button(action: onToggleCheck) {
+                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(isChecked ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(isLive)
+                .opacity(isLive ? 0.3 : 1)
+                .help(isLive ? "Running in another tab" : "Tick to open with others in a new window")
+            }
+            details
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack(alignment: .leading) {
+                // The tab's colour, as a soft wash plus a solid bar on the left — the same two marks
+                // the tab bar itself uses, so the row reads as "that tab".
+                if let swatch {
+                    RoundedRectangle(cornerRadius: 6).fill(swatch.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 2).fill(swatch).frame(width: 4)
+                }
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
+            }
+            .padding(.horizontal, 8))
+        .contentShape(Rectangle())
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
+                if let swatch {
+                    Circle().fill(swatch).frame(width: 8, height: 8)
+                }
                 Text(session.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
@@ -192,14 +279,6 @@ struct ClaudeSessionRow: View {
                 exchange(speaker: "Claude", text: reply, emphasis: .tertiary)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected ? Color.accentColor.opacity(0.18) : .clear)
-                .padding(.horizontal, 8))
-        .contentShape(Rectangle())
     }
 
     private var livePill: some View {

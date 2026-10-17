@@ -166,4 +166,36 @@ struct ClaudeSessionsViewModelTests {
             #expect(ClaudeSessionResume.command(forSessionID: hostile) == nil, "refused: \(hostile)")
         }
     }
+
+    // MARK: - Open ticked rows in a new window
+
+    @Test func openingTickedRowsSkipsLiveOnesAndKeepsListOrder() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let newest = Self.summary(title: "newest", at: now)
+        let live = Self.summary(title: "running elsewhere", at: now.addingTimeInterval(-60))
+        let unticked = Self.summary(title: "not ticked", at: now.addingTimeInterval(-120))
+        let oldest = Self.summary(title: "oldest", at: now.addingTimeInterval(-180))
+
+        let opened = ClaudeSessionsViewModel.sessionsToOpen(
+            checked: [oldest.id, live.id, newest.id],
+            from: [newest, live, unticked, oldest],
+            live: [live.id])
+
+        #expect(opened.map(\.title) == ["newest", "oldest"])
+    }
+
+    // MARK: - Session colours
+
+    /// The colour store saves a hex and reads it back through `closest(toHex:)`. If any palette
+    /// colour came back as a different one, a session would silently change colour on reload.
+    @Test func everyPaletteColourSurvivesTheHexRoundTrip() {
+        for color in TerminalTabColor.allCases where color != .none {
+            #expect(TerminalTabColor.closest(toHex: color.hex!) == color, "\(color)")
+        }
+    }
+
+    @Test func nothingTickedOpensNothing() {
+        let row = Self.summary(at: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(ClaudeSessionsViewModel.sessionsToOpen(checked: [], from: [row], live: []).isEmpty)
+    }
 }

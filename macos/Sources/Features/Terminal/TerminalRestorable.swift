@@ -171,7 +171,7 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
 
         // Restore our tab color and avoid unnecessary `invalidateRestorableState` calls
         if let tabColor = state.tabColor {
-            (window as? TerminalWindow)?.tabColor = tabColor
+            (window as? TerminalWindow)?.setUserTabColor(tabColor)
         }
 
         // Restore the tab title override

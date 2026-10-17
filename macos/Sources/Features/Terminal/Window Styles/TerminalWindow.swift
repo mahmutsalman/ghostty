@@ -93,6 +93,17 @@ class TerminalWindow: NSWindow {
         }
     }
 
+    /// Custom fork (Slice 9): the colour HE gave this tab, as opposed to `tabColor`, which the
+    /// ProjectTwitch `!color` bridge also writes. Only this one is remembered against the Claude
+    /// conversation running here, so stream chat can never paint his session history.
+    private(set) var userTabColor: TerminalTabColor = .none
+
+    /// Set the tab colour as his own choice: paints the tab and marks it as his.
+    func setUserTabColor(_ color: TerminalTabColor) {
+        userTabColor = color
+        tabColor = color
+    }
+
     // MARK: NSWindow Overrides
 
     override var toolbar: NSToolbar? {
@@ -837,7 +848,10 @@ extension TerminalWindow {
         paletteItem.view = makeTabColorPaletteView(
             selectedColor: (target?.window as? TerminalWindow)?.tabColor ?? .none
         ) { [weak target] color in
-            (target?.window as? TerminalWindow)?.tabColor = color
+            guard let window = target?.window as? TerminalWindow else { return }
+            window.setUserTabColor(color)
+            // Custom fork (Slice 9): remember it against the conversation running in this tab.
+            ClaudeSessionRegistry.shared.recordColor(for: window)
         }
         menu.addItem(paletteItem)
     }

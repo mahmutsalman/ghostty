@@ -1011,7 +1011,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if let window {
             window.setFrame(undoState.frame, display: true)
             if let terminalWindow = window as? TerminalWindow {
-                terminalWindow.tabColor = undoState.tabColor
+                terminalWindow.setUserTabColor(undoState.tabColor)
             }
 
             // If we have a tab group and index, restore the tab to its original position

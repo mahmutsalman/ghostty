@@ -51,10 +51,15 @@ enum ClaudeSessionResume {
             return true
 
         case .tab(let window):
-            return sendToTab(command, in: window)
+            guard sendToTab(command, in: window) else { return false }
+            restoreColor(of: sessionID, on: window)
+            return true
 
         case .newTab, .newWindow:
-            return launch(command, directory: workingDirectory, newWindow: target.isNewWindow)
+            guard let window = launch(command, directory: workingDirectory, newWindow: target.isNewWindow)
+            else { return false }
+            restoreColor(of: sessionID, on: window)
+            return true
         }
     }
 
@@ -63,6 +68,54 @@ enum ClaudeSessionResume {
     @discardableResult
     static func resume(_ summary: ClaudeTranscriptSummary, in target: Target) -> Bool {
         resume(sessionID: summary.id, workingDirectory: summary.resumeDirectory, in: target)
+    }
+
+    /// Open several conversations as the tabs of ONE new window, in the order given.
+    ///
+    /// For the morning after: Ghostty brought back one empty window, the eight conversations that
+    /// were running in it are on disk, and resuming them one ⌘⇧C at a time is the chore.
+    ///
+    /// Returns how many were opened. Every id still goes through `command(forSessionID:)`, so the
+    /// UUID guard is not bypassed by the batch path.
+    @MainActor
+    @discardableResult
+    static func resumeInNewWindow(_ summaries: [ClaudeTranscriptSummary]) -> Int {
+        guard let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return 0 }
+
+        var window: NSWindow?
+        var opened = 0
+        for summary in summaries {
+            guard let command = command(forSessionID: summary.id) else {
+                logger.warning("refused to resume a session id that is not a UUID")
+                continue
+            }
+
+            var config = Ghostty.SurfaceConfiguration()
+            config.workingDirectory = existingDirectory(summary.resumeDirectory)
+            config.initialInput = command + "\n"
+
+            let controller: TerminalController?
+            if let window {
+                controller = TerminalController.newTab(ghostty, from: window, withBaseConfig: config)
+            } else {
+                controller = TerminalController.newWindow(
+                    ghostty, withBaseConfig: config,
+                    withParent: TerminalController.preferredParent?.window)
+            }
+
+            // `newTab` returns nil only for a parent in non-native fullscreen, after its own alert.
+            // Stop there rather than stacking one alert per remaining session.
+            guard let controller else { break }
+            if window == nil { window = controller.window }
+            if let tab = controller.window as? TerminalWindow {
+                restoreColor(of: summary.id, on: tab)
+            }
+            opened += 1
+        }
+
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return opened
     }
 
     // MARK: - Targets
@@ -74,8 +127,8 @@ enum ClaudeSessionResume {
     /// open-a-file path both use `initialInput`. And unlike typing into an existing surface there
     /// is no race: the core writes this to the pty as the subprocess starts.
     @MainActor
-    private static func launch(_ command: String, directory: String?, newWindow: Bool) -> Bool {
-        guard let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return false }
+    private static func launch(_ command: String, directory: String?, newWindow: Bool) -> TerminalWindow? {
+        guard let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return nil }
 
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = existingDirectory(directory)
@@ -96,12 +149,12 @@ enum ClaudeSessionResume {
             // `newTab` returns nil only for a parent in non-native fullscreen, where it has already
             // put up its own alert. Don't explain it twice — just leave him the command.
             copy(command)
-            return false
+            return nil
         }
 
         controller.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        return true
+        return controller.window as? TerminalWindow
     }
 
     /// Type the command into a tab that already exists.
@@ -129,6 +182,15 @@ enum ClaudeSessionResume {
     }
 
     // MARK: - Helpers
+
+    /// Custom fork (Slice 9): the conversation comes back in the colour it was last given, so an
+    /// important session still looks important after the restart. A session with no colour leaves
+    /// the tab as it is — that is not a request to clear a colour he already put on it.
+    @MainActor
+    private static func restoreColor(of sessionID: String, on window: TerminalWindow) {
+        guard let color = ClaudeSessionColorStore.shared.color(for: sessionID) else { return }
+        window.setUserTabColor(color)
+    }
 
     /// 🔴 Never types `cd`. A transcript's directory is a path read from JSON; passing it as surface
     /// configuration lets the core `chdir` before the shell starts, so it never reaches a shell as

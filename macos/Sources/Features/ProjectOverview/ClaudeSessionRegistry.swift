@@ -165,7 +165,17 @@ final class ClaudeSessionRegistry {
         guard let tty = Self.ttyName(of: window),
               let entry = entries[tty],
               entry.isRunning
-        else { return }
+        else {
+            backfillColor(for: window)
+            return
+        }
+
+        // Custom fork (Slice 9): a coloured tab colours the conversation in it. Only a real colour
+        // is written here — an uncoloured tab says nothing, it does not erase. Clearing is the
+        // palette's job (`recordColor`), because that is the only place "None" is a decision.
+        if window.userTabColor != .none {
+            ClaudeSessionColorStore.shared.set(window.userTabColor, for: entry.sessionID)
+        }
 
         let label = Self.label(of: window)
 
@@ -187,6 +197,31 @@ final class ClaudeSessionRegistry {
             ProjectNoteStore.shared.recordClaudeSession(
                 id: entry.sessionID, label: label, cwd: entry.cwd, for: resolved)
         }
+    }
+
+    /// The palette was used on this tab: give the conversation in it that colour, or clear it on
+    /// "None". With no `claude` running, that is the tab's last conversation — recolouring a tab
+    /// whose session has ended is still a statement about that session.
+    func recordColor(for window: TerminalWindow) {
+        let sessionID: String?
+        if let tty = Self.ttyName(of: window), let entry = entries[tty], entry.isRunning {
+            sessionID = entry.sessionID
+        } else {
+            let tabKey = SessionKey.tabPrefix + window.projectNoteID.uuidString
+            sessionID = ProjectNoteStore.shared.note(for: tabKey).claudeSessions.first?.id
+        }
+        guard let sessionID else { return }
+        ClaudeSessionColorStore.shared.set(window.userTabColor, for: sessionID)
+    }
+
+    /// A coloured tab with no `claude` running — the usual state right after a restart restored the
+    /// tabs. Its last conversation is the one it was coloured for, so that one gets the colour,
+    /// but only if it has none: wherever the conversation is live right now always wins.
+    private func backfillColor(for window: TerminalWindow) {
+        guard window.userTabColor != .none else { return }
+        let tabKey = SessionKey.tabPrefix + window.projectNoteID.uuidString
+        guard let last = ProjectNoteStore.shared.note(for: tabKey).claudeSessions.first else { return }
+        ClaudeSessionColorStore.shared.setIfAbsent(window.userTabColor, for: last.id)
     }
 
     // MARK: - Reading

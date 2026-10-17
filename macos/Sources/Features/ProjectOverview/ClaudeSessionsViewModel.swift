@@ -22,6 +22,13 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// rest of a summary would freeze it.
     @Published private(set) var liveIDs: Set<String> = []
 
+    /// Custom fork (Slice 9): show only the conversations he coloured — the important ones.
+    @Published var coloredOnly: Bool = false
+
+    /// session id -> the tab colour it last ran under. Mirrored from the store so a recolour while
+    /// the window is open repaints the row.
+    @Published private(set) var colors: [String: TerminalTabColor] = [:]
+
     private(set) var totalCount = 0
     private var cancellables: Set<AnyCancellable> = []
 
@@ -34,6 +41,26 @@ final class ClaudeSessionsViewModel: ObservableObject {
             .sink { [weak self] query in
                 guard let self else { return }
                 self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: query)
+            }
+            .store(in: &cancellables)
+
+        ClaudeSessionColorStore.shared.$entries
+            .sink { [weak self] entries in
+                guard let self else { return }
+                self.colors = entries.compactMapValues { entry in
+                    let color = TerminalTabColor.closest(toHex: entry.hex)
+                    return color == .none ? nil : color
+                }
+                if self.coloredOnly { self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query) }
+            }
+            .store(in: &cancellables)
+
+        // `dropFirst`: the initial value is applied by the sinks above.
+        $coloredOnly
+            .dropFirst()
+            .sink { [weak self] only in
+                guard let self else { return }
+                self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query, coloredOnly: only)
             }
             .store(in: &cancellables)
     }
@@ -50,9 +77,19 @@ final class ClaudeSessionsViewModel: ObservableObject {
         rebuild(from: sessions, query: query)
     }
 
-    private func rebuild(from sessions: [ClaudeTranscriptSummary], query: String) {
+    /// `coloredOnly` is a parameter because `@Published` sinks fire BEFORE the property changes;
+    /// reading `self.coloredOnly` inside that sink would see the old value.
+    private func rebuild(
+        from sessions: [ClaudeTranscriptSummary],
+        query: String,
+        coloredOnly: Bool? = nil
+    ) {
         totalCount = sessions.count
-        let matching = sessions.filter { Self.matches($0, query: query) }
+        let onlyColored = coloredOnly ?? self.coloredOnly
+        // `colors`, not the store: the store's own sink runs before its value lands.
+        let matching = sessions.filter {
+            Self.matches($0, query: query) && (!onlyColored || colors[$0.id] != nil)
+        }
         sections = Self.group(matching, now: Date(), calendar: .current)
 
         // Keep the selection if it survived the filter, otherwise select the newest row so Return
@@ -178,6 +215,50 @@ final class ClaudeSessionsViewModel: ObservableObject {
         guard !rows.isEmpty else { return nil }
         guard let current, let index = rows.firstIndex(of: current) else { return rows.first }
         return rows[min(max(index + offset, 0), rows.count - 1)]
+    }
+
+    // MARK: - Checked rows (open many at once)
+
+    /// Rows ticked for "Open in new window". Separate from `selectedID`, which is the keyboard
+    /// cursor. Survives a search on purpose: search "kinesin", tick three, search "obs", tick two.
+    @Published var checkedIDs: Set<String> = []
+
+    func toggleChecked(_ id: String) {
+        if checkedIDs.contains(id) {
+            checkedIDs.remove(id)
+        } else {
+            checkedIDs.insert(id)
+        }
+    }
+
+    /// What the button would open: ticked, not running somewhere else, in list order.
+    var checkedToOpen: [ClaudeTranscriptSummary] {
+        Self.sessionsToOpen(
+            checked: checkedIDs, from: ClaudeTranscriptIndex.shared.sessions, live: liveIDs)
+    }
+
+    /// 🔴 Live sessions are dropped, never opened: a second `claude` on one transcript is two
+    /// processes appending to the same file. Same rule as `resumeSelected`.
+    ///
+    /// Pure, so the tests can feed it rows without his real transcript store.
+    nonisolated static func sessionsToOpen(
+        checked: Set<String>,
+        from sessions: [ClaudeTranscriptSummary],
+        live: Set<String>
+    ) -> [ClaudeTranscriptSummary] {
+        sessions.filter { checked.contains($0.id) && !live.contains($0.id) }
+    }
+
+    func openCheckedInNewWindow() {
+        let sessions = checkedToOpen
+        guard !sessions.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        if ClaudeSessionResume.resumeInNewWindow(sessions) > 0 {
+            checkedIDs = []
+            ClaudeSessionsController.shared.hide()
+        }
     }
 
     // MARK: - Actions

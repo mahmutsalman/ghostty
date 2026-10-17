@@ -131,8 +131,13 @@ if (( install )); then
   ditto "$APP" "$INSTALL_PATH.new"
   mv "$INSTALL_PATH" "$INSTALL_PATH.old-$STAMP"
   mv "$INSTALL_PATH.new" "$INSTALL_PATH"
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
-    -f "$INSTALL_PATH"
+  LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  # The .old bundle stays in /Applications (it may still be running) and the ad-hoc ReleaseLocal
+  # build also claims com.mitchellh.ghostty. Unregister both so only the installed, Developer-ID
+  # copy answers for the bundle id — the duplicates are what made permissions misbehave 2026-10-15.
+  "$LSREGISTER" -u "$INSTALL_PATH.old-$STAMP" 2>/dev/null || true
+  "$LSREGISTER" -u "$R/macos/build/ReleaseLocal/Ghostty.app" 2>/dev/null || true
+  "$LSREGISTER" -f "$INSTALL_PATH"
 
   # Hand back the exact command to get the session back, on the clipboard, because the next thing
   # that happens is Cmd-Q and everything on screen disappears.

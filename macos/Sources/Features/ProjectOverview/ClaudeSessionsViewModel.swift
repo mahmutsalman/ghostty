@@ -33,6 +33,8 @@ final class ClaudeSessionsViewModel: ObservableObject {
         /// Coloured, or used in the last few days — the ones he actually goes back to.
         case mine
         case colored
+        /// Starred. The set ⌘⇧L opens in one click.
+        case favorites
         case all
 
         var id: String { rawValue }
@@ -40,6 +42,7 @@ final class ClaudeSessionsViewModel: ObservableObject {
             switch self {
             case .mine: return "Mine"
             case .colored: return "Coloured"
+            case .favorites: return "★ Favourites"
             case .all: return "All"
             }
         }
@@ -57,6 +60,9 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// session id -> the tab colour it last ran under. Mirrored from the store so a recolour while
     /// the window is open repaints the row.
     @Published private(set) var colors: [String: TerminalTabColor] = [:]
+
+    /// Starred conversations. Mirrored from `ClaudeFavorites` so a star repaints the row at once.
+    @Published private(set) var favorites: Set<String> = ClaudeFavorites.shared.ids
 
     private(set) var totalCount = 0
     private var cancellables: Set<AnyCancellable> = []
@@ -81,6 +87,16 @@ final class ClaudeSessionsViewModel: ObservableObject {
                     return color == .none ? nil : color
                 }
                 if self.filter != .all { self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query) }
+            }
+            .store(in: &cancellables)
+
+        ClaudeFavorites.shared.$starred
+            .sink { [weak self] starred in
+                guard let self else { return }
+                self.favorites = Set(starred.keys)
+                if self.filter == .favorites {
+                    self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query)
+                }
             }
             .store(in: &cancellables)
 
@@ -130,7 +146,7 @@ final class ClaudeSessionsViewModel: ObservableObject {
         // `colors`, not the store: the store's own sink runs before its value lands.
         let matching = Self.visible(
             sessions, query: query, filter: filter ?? self.filter,
-            colored: Set(colors.keys), now: Date())
+            colored: Set(colors.keys), favorites: favorites, now: Date())
         sections = Self.group(matching, now: Date(), calendar: .current)
 
         // Keep the selection if it survived the filter, otherwise select the newest row so Return
@@ -152,6 +168,7 @@ final class ClaudeSessionsViewModel: ObservableObject {
         query: String,
         filter: Filter,
         colored: Set<String>,
+        favorites: Set<String> = [],
         now: Date
     ) -> [ClaudeTranscriptSummary] {
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -162,6 +179,8 @@ final class ClaudeSessionsViewModel: ObservableObject {
             return sessions
         case .colored:
             return sessions.filter { colored.contains($0.id) }
+        case .favorites:
+            return sessions.filter { favorites.contains($0.id) }
         case .mine:
             let cutoff = now.addingTimeInterval(-recentWindow)
             return sessions.filter { colored.contains($0.id) || $0.lastActivity >= cutoff }
@@ -225,8 +244,11 @@ final class ClaudeSessionsViewModel: ObservableObject {
     }
 
     nonisolated static func sectionTitle(for date: Date, now: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        // 🔴 Against `now`, never `isDateInToday` — that one reads the real clock, so the tests
+        // pinned to 2026-09-07 passed that month and failed every day after.
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
 
         let formatter = DateFormatter()
         formatter.calendar = calendar
@@ -324,6 +346,27 @@ final class ClaudeSessionsViewModel: ObservableObject {
         }
         if ClaudeSessionResume.resumeInNewWindow(sessions) > 0 {
             checkedIDs = []
+            ClaudeSessionsController.shared.hide()
+        }
+    }
+
+    // MARK: - Favourites
+
+    func toggleFavorite(_ id: String? = nil) {
+        guard let id = id ?? selectedID else { return }
+        ClaudeFavorites.shared.toggle(id)
+    }
+
+    /// How many ⌘⇧L would open right now (starred, on disk, not running).
+    var favoritesToOpenCount: Int {
+        ClaudeFavorites.toOpen(
+            starred: ClaudeFavorites.shared.starred,
+            sessions: ClaudeTranscriptIndex.shared.sessions,
+            running: liveIDs).count
+    }
+
+    func openFavorites() {
+        if ClaudeFavorites.shared.openAll() > 0 {
             ClaudeSessionsController.shared.hide()
         }
     }

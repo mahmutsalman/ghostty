@@ -354,11 +354,7 @@ final class ClaudeTabSnapshot {
             let started = ClaudeSessionResume.resumeInTab(
                 sessionID: tab.sessionID, workingDirectory: tab.cwd, in: target)
             let ok = started != nil
-            if let started {
-                // Home-folder trust is never saved by Claude Code, so each resumed conversation
-                // asks again. Answer it — only there, only for the folder it ran in.
-                ClaudeTrustAutoAnswer.watch(started, folder: tab.cwd, label: Self.short(tab.sessionID))
-            }
+            // (The trust prompt is answered by `ClaudeSessionResume` itself, for every resume.)
             var place = "new tab"
             if case .tab = target { place = "idle tab" }
             trace("  \(Self.short(tab.sessionID)) \"\(tab.title ?? "")\" -> \(place): \(ok ? "ok" : "FAILED")")

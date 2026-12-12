@@ -45,12 +45,33 @@ struct ClaudeSessionsView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Spacer()
+            openFavoritesButton
             filterPicker
         }
         // Leaves room for the traffic lights, which sit over the content with .fullSizeContentView.
         .padding(.leading, 78)
         .padding(.trailing, 16)
         .padding(.vertical, 12)
+    }
+
+    /// One click: every starred conversation that is not already running, each in its own tab,
+    /// already resumed. Same as ⌘⇧L from anywhere in the app.
+    @ViewBuilder
+    private var openFavoritesButton: some View {
+        let count = viewModel.favoritesToOpenCount
+        if !viewModel.favorites.isEmpty {
+            Button {
+                viewModel.openFavorites()
+            } label: {
+                Text(count == 0 ? "★ All favourites open" : "★ Open \(count) favourite\(count == 1 ? "" : "s")")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.yellow)
+            .controlSize(.small)
+            .disabled(count == 0)
+            .help("Open every starred conversation in its own tab, ready to type into (⌘⇧L). Running ones are skipped.")
+        }
     }
 
     /// Mine = coloured or recent. The coloured conversations are the ones he marked as important,
@@ -82,6 +103,7 @@ struct ClaudeSessionsView: View {
             hint("⌘↩", "new window")
             hint("⌥↩", "this tab")
             hint("⌘C", "copy command")
+            hint("⌘S", "star")
             hint("esc", "close")
             Spacer()
             openCheckedButton
@@ -163,8 +185,16 @@ struct ClaudeSessionsView: View {
                                         liveWhere: viewModel.liveLocations[session.id]?.label,
                                         isChecked: viewModel.checkedIDs.contains(session.id),
                                         tabColor: viewModel.colors[session.id],
-                                        onToggleCheck: { viewModel.toggleChecked(session.id) })
+                                        onToggleCheck: { viewModel.toggleChecked(session.id) },
+                                        isFavorite: viewModel.favorites.contains(session.id),
+                                        onToggleFavorite: { viewModel.toggleFavorite(session.id) })
                                     .id(session.id)
+                                    .contextMenu {
+                                        Button(viewModel.favorites.contains(session.id)
+                                               ? "Remove from Favourites" : "Add to Favourites") {
+                                            viewModel.toggleFavorite(session.id)
+                                        }
+                                    }
                                     .onTapGesture(count: 2) {
                                         viewModel.selectedID = session.id
                                         viewModel.resumeSelected(in: .newTab)
@@ -214,6 +244,8 @@ struct ClaudeSessionRow: View {
     /// Custom fork (Slice 9): the colour of the tab this conversation last ran in, if he gave it one.
     var tabColor: TerminalTabColor?
     var onToggleCheck: (() -> Void)?
+    var isFavorite: Bool = false
+    var onToggleFavorite: (() -> Void)?
 
     private var swatch: Color? { tabColor?.displayColor.map { Color(nsColor: $0) } }
 
@@ -231,6 +263,15 @@ struct ClaudeSessionRow: View {
                 .help(isLive ? "Running in \(liveWhere ?? "another terminal")" : "Tick to open with others in a new window")
             }
             details
+            if let onToggleFavorite {
+                Button(action: onToggleFavorite) {
+                    Image(systemName: isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 14))
+                        .foregroundStyle(isFavorite ? Color.yellow : Color.secondary.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+                .help(isFavorite ? "Favourite: opens with ⌘⇧L. Click to remove." : "Star: open it with ⌘⇧L")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

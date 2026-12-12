@@ -65,12 +65,14 @@ enum ClaudeSessionResume {
         case .tab(let window):
             guard sendToTab(command, in: window) else { return nil }
             restoreColor(of: sessionID, on: window)
+            answerTrust(in: window, folder: workingDirectory, sessionID: sessionID)
             return window
 
         case .newTab, .newWindow:
             guard let window = launch(command, directory: workingDirectory, newWindow: target.isNewWindow)
             else { return nil }
             restoreColor(of: sessionID, on: window)
+            answerTrust(in: window, folder: workingDirectory, sessionID: sessionID)
             return window
         }
     }
@@ -121,6 +123,7 @@ enum ClaudeSessionResume {
             if window == nil { window = controller.window }
             if let tab = controller.window as? TerminalWindow {
                 restoreColor(of: summary.id, on: tab)
+                answerTrust(in: tab, folder: summary.resumeDirectory, sessionID: summary.id)
             }
             opened += 1
         }
@@ -194,6 +197,14 @@ enum ClaudeSessionResume {
     }
 
     // MARK: - Helpers
+
+    /// Claude Code never saves trust for the home folder, so a resumed conversation stops at
+    /// "Do you trust this folder?". Answer it — for the folder this conversation already ran in, and
+    /// nothing else. See `ClaudeTrustAutoAnswer` for the rules that make that safe.
+    @MainActor
+    private static func answerTrust(in window: TerminalWindow, folder: String?, sessionID: String) {
+        ClaudeTrustAutoAnswer.watch(window, folder: folder, label: String(sessionID.prefix(8)))
+    }
 
     /// Custom fork (Slice 9): the conversation comes back in the colour it was last given, so an
     /// important session still looks important after the restart. A session with no colour leaves

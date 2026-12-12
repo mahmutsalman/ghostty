@@ -44,6 +44,12 @@ final class ClaudeSessionsWindow: NSWindow {
             return true
         }
 
+        // ⌘S — star / unstar the selected row (a favourite opens with ⌘⇧L).
+        if flags == .command, key == "s" {
+            viewModel.toggleFavorite()
+            return true
+        }
+
         // ⌘C — the command, on the clipboard, for when he wants to run it somewhere else.
         //
         // Only when he has not selected text in the search field, so ⌘C still copies text.

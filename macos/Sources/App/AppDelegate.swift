@@ -1091,6 +1091,12 @@ class AppDelegate: NSObject,
         ClaudeTabSnapshot.shared.restoreAll()
     }
 
+    /// Custom fork: open every starred Claude conversation, each in its own tab, resumed and past
+    /// the trust prompt, ⌘⇧L. See `ClaudeFavorites`.
+    @IBAction func openFavoriteClaudeSessions(_ sender: Any?) {
+        ClaudeFavorites.shared.openAll()
+    }
+
     @IBAction func toggleSessionNotes(_ sender: Any?) {
         SessionNotesController.shared.toggle()
     }
@@ -1399,6 +1405,13 @@ extension AppDelegate: NSMenuItemValidation {
             item.title = count == 0 ? "Restore Claude Tabs" : "Restore Claude Tabs (\(count))"
             item.toolTip = count == 0 ? nil : ClaudeTabSnapshot.shared.restorableTitles.joined(separator: "\n")
             return count > 0
+
+        case #selector(openFavoriteClaudeSessions(_:)):
+            let favorites = ClaudeFavorites.shared.openable
+            item.title = favorites.isEmpty
+                ? "Open Favourite Claude Sessions" : "Open Favourite Claude Sessions (\(favorites.count))"
+            item.toolTip = favorites.isEmpty ? nil : favorites.map(\.title).joined(separator: "\n")
+            return !favorites.isEmpty
 
         case #selector(undo(_:)):
             if undoManager.canUndo {

@@ -19,7 +19,9 @@ import OSLog
 /// ## What "Restore" brings back
 ///
 /// - every conversation that was open when the app last went away (quit, crash, power off), and
-/// - every conversation whose tab was closed in the last `closedGrace`,
+/// - every conversation whose tab was closed while it had a COLOUR — until he restores it (his
+///   coloured tabs are his working set: "even if I closed some, it should remember"), and
+/// - an uncoloured one whose tab was closed in the last `closedGrace`,
 /// - minus whatever is running somewhere right now — resuming a live conversation twice is the
 ///   one thing this must never do.
 ///
@@ -62,7 +64,12 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
     /// - `seenThisLaunch`: conversations this process has itself watched running. Only those can be
     ///   judged "closed" or "ended": right after a restart nothing is running yet, and that must
     ///   not read as "he closed all of them".
-    mutating func update(live: [Live], openTabKeys: Set<String>, seenThisLaunch: Set<String>, now: Date) {
+    /// - `colored`: conversations he gave a tab colour. A closed coloured tab is kept until
+    ///   restored; an uncoloured one only for `closedGrace`.
+    mutating func update(
+        live: [Live], openTabKeys: Set<String>, seenThisLaunch: Set<String>,
+        colored: Set<String> = [], now: Date
+    ) {
         let liveIDs = Set(live.map(\.sessionID))
         let liveTabKeys = Set(live.map(\.tabKey))
 
@@ -85,8 +92,7 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
                 tab.closedAt = now                 // the tab went away with it running
             }
 
-            if let closedAt = tab.closedAt, now.timeIntervalSince(closedAt) > Self.closedGrace { continue }
-            if now.timeIntervalSince(tab.lastSeenOpen) > Self.maxAge { continue }
+            if Self.isForgotten(tab, colored: colored, now: now) { continue }
             tab.order += live.count                // after the live ones, in their old order
             result.append(tab)
         }
@@ -125,12 +131,19 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         return model
     }
 
+    /// Past the point of being offered: older than a week, or an UNcoloured tab closed more than
+    /// `closedGrace` ago. A coloured one is remembered until he restores it.
+    static func isForgotten(_ tab: Tab, colored: Set<String>, now: Date) -> Bool {
+        if now.timeIntervalSince(tab.lastSeenOpen) > maxAge { return true }
+        guard let closedAt = tab.closedAt else { return false }
+        if colored.contains(tab.sessionID) { return false }
+        return now.timeIntervalSince(closedAt) > closedGrace
+    }
+
     /// What one click should bring back, in tab-bar order.
-    func toRestore(running: Set<String>, now: Date) -> [Tab] {
+    func toRestore(running: Set<String>, colored: Set<String> = [], now: Date) -> [Tab] {
         tabs.filter { tab in
-            guard !running.contains(tab.sessionID) else { return false }
-            guard let closedAt = tab.closedAt else { return true }
-            return now.timeIntervalSince(closedAt) <= Self.closedGrace
+            !running.contains(tab.sessionID) && !Self.isForgotten(tab, colored: colored, now: now)
         }
     }
 }
@@ -177,8 +190,50 @@ final class ClaudeTabSnapshot {
 
     /// A restore types `claude --resume` and the hook only reports it running a second or two
     /// later. A second click in that window would open every conversation twice.
+    ///
+    /// 🔴 Short, and cleared the moment that `claude` is seen running. 2026-12-12: the button went
+    /// grey with 7 conversations saved and none running; a long hold here is the one path that
+    /// hides conversations that never came back. A click must not cost him the button.
     private var restoredAt: [String: Date] = [:]
-    private static let restoreDebounce: TimeInterval = 20
+    private static let restoreDebounce: TimeInterval = 8
+
+    // MARK: - Trace
+
+    /// `Logger.info` is not kept by macOS, so when the button misbehaved there was no evidence.
+    /// Every decision goes to a plain file next to the list: `claude-open-tabs.log`.
+    static let logURL: URL = url.deletingLastPathComponent().appendingPathComponent("claude-open-tabs.log")
+    private static let logLimit = 500
+    private var lastTraced: [String: String] = [:]
+
+    func trace(_ line: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let stamped = "\(formatter.string(from: Date())) \(line)\n"
+        var lines = ((try? String(contentsOf: Self.logURL, encoding: .utf8)) ?? "")
+            .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        lines.append(String(stamped.dropLast()))
+        if lines.count > Self.logLimit { lines.removeFirst(lines.count - Self.logLimit) }
+        try? (lines.joined(separator: "\n") + "\n").write(to: Self.logURL, atomically: true, encoding: .utf8)
+    }
+
+    /// The same message under the same key is written once, so the 15 s timer does not fill the log.
+    private func traceOnChange(_ key: String, _ line: String) {
+        guard lastTraced[key] != line else { return }
+        lastTraced[key] = line
+        trace(line)
+    }
+
+    private static func short(_ id: String) -> String { String(id.prefix(8)) }
+
+    /// Conversations he gave a tab colour. Read from `ClaudeSessionColorStore`, never stored twice.
+    private func coloredIDs() -> Set<String> {
+        Set(model.tabs.map(\.sessionID).filter { ClaudeSessionColorStore.shared.color(for: $0) != nil })
+    }
+
+    /// For the menu item's tooltip: what a click would bring back, by title.
+    var restorableTitles: [String] {
+        candidates().map { $0.title ?? Self.short($0.sessionID) }
+    }
 
     private init() {
         needsSeed = !FileManager.default.fileExists(atPath: Self.url.path)
@@ -216,17 +271,33 @@ final class ClaudeTabSnapshot {
     }
 
     func refreshNow() {
-        guard !frozen, !isRestarting else { return }
+        if frozen { traceOnChange("refresh", "refresh skipped: quitting"); return }
+        if isRestarting { traceOnChange("refresh", "refresh skipped: restart marker present"); return }
         seedIfNeeded()
         let live = Self.liveTabs()
         seenThisLaunch.formUnion(live.map(\.sessionID))
+        // Seen running: the click that started it no longer needs to hold it.
+        for item in live { restoredAt.removeValue(forKey: item.sessionID) }
         var next = model
         next.update(
             live: live,
             openTabKeys: Set(Self.orderedTabs().map(Self.tabKey(of:))),
             seenThisLaunch: seenThisLaunch,
+            colored: coloredIDs(),
             now: Date())
         guard next != model else { return }
+
+        let before = Dictionary(model.tabs.map { ($0.sessionID, $0) }, uniquingKeysWith: { a, _ in a })
+        let after = Dictionary(next.tabs.map { ($0.sessionID, $0) }, uniquingKeysWith: { a, _ in a })
+        for (id, tab) in after where before[id] == nil {
+            trace("added \(Self.short(id)) \"\(tab.title ?? "")\"")
+        }
+        for (id, tab) in after where tab.closedAt != nil && before[id]?.closedAt == nil {
+            trace("tab closed \(Self.short(id)) \"\(tab.title ?? "")\"\(coloredIDs().contains(id) ? " (coloured, kept)" : " (kept 30 min)")")
+        }
+        for (id, tab) in before where after[id] == nil {
+            trace("dropped \(Self.short(id)) \"\(tab.title ?? "")\"")
+        }
         model = next
         save()
     }
@@ -237,8 +308,21 @@ final class ClaudeTabSnapshot {
         seedIfNeeded()
         let now = Date()
         restoredAt = restoredAt.filter { now.timeIntervalSince($0.value) < Self.restoreDebounce }
-        let running = ClaudeSessionRegistry.shared.runningSessionIDs().union(restoredAt.keys)
-        return model.toRestore(running: running, now: now)
+        let runningNow = ClaudeSessionRegistry.shared.runningSessionIDs()
+        let colored = coloredIDs()
+        let result = model.toRestore(running: runningNow.union(restoredAt.keys), colored: colored, now: now)
+
+        // Why each saved conversation is or is not offered — the evidence the first bug lacked.
+        let offered = Set(result.map(\.sessionID))
+        let reasons = model.tabs.map { tab -> String in
+            let id = Self.short(tab.sessionID)
+            if offered.contains(tab.sessionID) { return "\(id)=offer" }
+            if runningNow.contains(tab.sessionID) { return "\(id)=running" }
+            if restoredAt[tab.sessionID] != nil { return "\(id)=just-clicked" }
+            return "\(id)=forgotten"
+        }
+        traceOnChange("count", "offer \(result.count) of \(model.tabs.count): \(reasons.joined(separator: " "))")
+        return result
     }
 
     /// Bring every lost conversation back. A tab that came back from a restart and is sitting at an
@@ -249,6 +333,7 @@ final class ClaudeTabSnapshot {
     func restoreAll() -> Int {
         refreshNow()
         let tabs = candidates()
+        trace("restore clicked: \(tabs.count) to bring back")
         guard !tabs.isEmpty else {
             NSSound.beep()
             return 0
@@ -266,7 +351,11 @@ final class ClaudeTabSnapshot {
             } else {
                 target = .newTab
             }
-            if ClaudeSessionResume.resume(sessionID: tab.sessionID, workingDirectory: tab.cwd, in: target) {
+            let ok = ClaudeSessionResume.resume(sessionID: tab.sessionID, workingDirectory: tab.cwd, in: target)
+            var place = "new tab"
+            if case .tab = target { place = "idle tab" }
+            trace("  \(Self.short(tab.sessionID)) \"\(tab.title ?? "")\" -> \(place): \(ok ? "ok" : "FAILED")")
+            if ok {
                 restoredAt[tab.sessionID] = Date()
                 opened += 1
             }
@@ -291,6 +380,7 @@ final class ClaudeTabSnapshot {
             restored: restored,
             knownToHook: ClaudeSessionRegistry.shared.knownSessionIDs(),
             now: Date())
+        trace("seeded \(model.tabs.count) from \(tabs.count) restored tabs (\(restored.count) had a recorded conversation)")
         Self.logger.info("seeded \(self.model.tabs.count, privacy: .public) Claude tabs from the previous build")
         save()
     }

@@ -1397,6 +1397,7 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(restoreClaudeTabs(_:)):
             let count = ClaudeTabSnapshot.shared.restorableCount
             item.title = count == 0 ? "Restore Claude Tabs" : "Restore Claude Tabs (\(count))"
+            item.toolTip = count == 0 ? nil : ClaudeTabSnapshot.shared.restorableTitles.joined(separator: "\n")
             return count > 0
 
         case #selector(undo(_:)):

@@ -133,4 +133,40 @@ struct ClaudeTabSnapshotTests {
         model.update(live: [], openTabKeys: ["tab:1"], seenThisLaunch: [], now: Self.t0.addingTimeInterval(5))
         #expect(model.toRestore(running: [], now: Self.t0).map(\.sessionID) == ["a"])
     }
+
+    // MARK: - Coloured tabs are his working set (2026-12-12)
+
+    /// Close tab "b" at t0, then look again `later` seconds on.
+    static func closedB(coloured: Set<String>, later: TimeInterval) -> (Model, Date) {
+        var model = threeOpen()
+        model.update(live: [live("a", tab: "1"), live("c", tab: "3")], openTabKeys: ["tab:1", "tab:3"],
+                     seenThisLaunch: ["a", "b", "c"], colored: coloured, now: t0)
+        let then = t0.addingTimeInterval(later)
+        model.update(live: [live("a", tab: "1"), live("c", tab: "3")], openTabKeys: ["tab:1", "tab:3"],
+                     seenThisLaunch: ["a", "b", "c"], colored: coloured, now: then)
+        return (model, then)
+    }
+
+    @Test func aColouredTabClosedHoursAgoIsStillOffered() {
+        let (model, then) = Self.closedB(coloured: ["b"], later: 2 * 3600)
+        #expect(model.toRestore(running: ["a", "c"], colored: ["b"], now: then).map(\.sessionID) == ["b"])
+    }
+
+    @Test func anUncolouredTabClosedPastTheGraceIsNot() {
+        let (model, then) = Self.closedB(coloured: [], later: Model.closedGrace + 60)
+        #expect(model.toRestore(running: ["a", "c"], colored: [], now: then).isEmpty)
+    }
+
+    @Test func aColouredTabIsStillForgottenAfterAWeek() {
+        let (model, then) = Self.closedB(coloured: ["b"], later: Model.maxAge + 60)
+        #expect(model.toRestore(running: ["a", "c"], colored: ["b"], now: then).isEmpty)
+    }
+
+    @Test func aColouredConversationEndedWithItsTabOpenIsStillDropped() {
+        var model = Self.threeOpen()
+        model.update(live: [Self.live("a", tab: "1"), Self.live("c", tab: "3")],
+                     openTabKeys: ["tab:1", "tab:2", "tab:3"], seenThisLaunch: ["a", "b", "c"],
+                     colored: ["b"], now: Self.t0)
+        #expect(!model.tabs.map(\.sessionID).contains("b"))
+    }
 }

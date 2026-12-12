@@ -40,26 +40,38 @@ enum ClaudeSessionResume {
     @MainActor
     @discardableResult
     static func resume(sessionID: String, workingDirectory: String? = nil, in target: Target) -> Bool {
+        if case .clipboard = target {
+            guard let command = command(forSessionID: sessionID) else { return false }
+            copy(command)
+            return true
+        }
+        return resumeInTab(sessionID: sessionID, workingDirectory: workingDirectory, in: target) != nil
+    }
+
+    /// Same as `resume`, but hands back the tab the conversation is starting in, for a caller that
+    /// has to keep watching it (Restore Claude Tabs answers the folder-trust prompt there).
+    /// `nil` for `.clipboard` and on failure.
+    @MainActor
+    static func resumeInTab(sessionID: String, workingDirectory: String? = nil, in target: Target) -> TerminalWindow? {
         guard let command = command(forSessionID: sessionID) else {
             logger.warning("refused to resume a session id that is not a UUID")
-            return false
+            return nil
         }
 
         switch target {
         case .clipboard:
-            copy(command)
-            return true
+            return nil
 
         case .tab(let window):
-            guard sendToTab(command, in: window) else { return false }
+            guard sendToTab(command, in: window) else { return nil }
             restoreColor(of: sessionID, on: window)
-            return true
+            return window
 
         case .newTab, .newWindow:
             guard let window = launch(command, directory: workingDirectory, newWindow: target.isNewWindow)
-            else { return false }
+            else { return nil }
             restoreColor(of: sessionID, on: window)
-            return true
+            return window
         }
     }
 

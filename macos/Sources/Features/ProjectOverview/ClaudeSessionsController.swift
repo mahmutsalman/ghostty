@@ -72,6 +72,7 @@ final class ClaudeSessionsController: NSWindowController, NSWindowDelegate {
         // Open on the whole list, not on last time's search. ⌘⇧C is "what have I been working on",
         // and answering it with a stale filter reads as an empty store.
         viewModel?.query = ""
+        viewModel?.notice = nil
         // Re-index before appearing: a conversation he was in ten seconds ago should be at the top.
         viewModel?.refresh()
         window?.makeKeyAndOrderFront(nil)

@@ -194,6 +194,58 @@ struct ClaudeSessionsViewModelTests {
         }
     }
 
+    // MARK: - Mine / Coloured / All
+
+    /// now, 2 days old, 4 days old + coloured, 4 days old plain, 60 days old plain.
+    static func filterRows(now: Date) -> [ClaudeTranscriptSummary] {
+        let day: TimeInterval = 86_400
+        return [
+            summary(id: "fresh", title: "fresh", at: now.addingTimeInterval(-600)),
+            summary(id: "two-days", title: "two days", at: now.addingTimeInterval(-2 * day)),
+            summary(id: "old-coloured", title: "jobhunt", at: now.addingTimeInterval(-4 * day)),
+            summary(id: "old-plain", title: "old plain", at: now.addingTimeInterval(-4 * day)),
+            summary(id: "ancient", title: "ancient archive", at: now.addingTimeInterval(-60 * day)),
+        ]
+    }
+
+    static func shown(
+        _ filter: ClaudeSessionsViewModel.Filter, query: String = "", now: Date
+    ) -> [String] {
+        ClaudeSessionsViewModel.visible(
+            filterRows(now: now), query: query, filter: filter,
+            colored: ["old-coloured"], now: now).map(\.id)
+    }
+
+    @Test func mineIsColouredOrRecentAndNothingElse() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(Self.shown(.mine, now: now) == ["fresh", "two-days", "old-coloured"])
+    }
+
+    @Test func colouredShowsOnlyColouredAndAllShowsEverything() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(Self.shown(.colored, now: now) == ["old-coloured"])
+        #expect(Self.shown(.all, now: now).count == 5)
+    }
+
+    /// The edge of "recent": exactly three days is in, one second past is out.
+    @Test func recentEndsAtThreeDays() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let window = ClaudeSessionsViewModel.recentWindow
+        let edge = Self.summary(id: "edge", at: now.addingTimeInterval(-window))
+        let past = Self.summary(id: "past", at: now.addingTimeInterval(-window - 1))
+        let shown = ClaudeSessionsViewModel.visible(
+            [edge, past], query: "", filter: .mine, colored: [], now: now).map(\.id)
+        #expect(shown == ["edge"])
+    }
+
+    /// Typing a word must find a conversation the filter is hiding — otherwise it looks deleted.
+    @Test func searchLooksThroughEverythingWhateverTheFilter() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for filter in ClaudeSessionsViewModel.Filter.allCases {
+            #expect(Self.shown(filter, query: "ancient", now: now) == ["ancient"], "\(filter)")
+        }
+    }
+
     @Test func nothingTickedOpensNothing() {
         let row = Self.summary(at: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(ClaudeSessionsViewModel.sessionsToOpen(checked: [], from: [row], live: []).isEmpty)

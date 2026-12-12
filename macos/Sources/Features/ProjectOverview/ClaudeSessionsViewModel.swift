@@ -22,8 +22,37 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// rest of a summary would freeze it.
     @Published private(set) var liveIDs: Set<String> = []
 
-    /// Custom fork (Slice 9): show only the conversations he coloured — the important ones.
-    @Published var coloredOnly: Bool = false
+    /// Where each running conversation is, for the row's "in Terminal · ttys000" and for Return.
+    @Published private(set) var liveLocations: [String: ClaudeSessionRegistry.Location] = [:]
+
+    /// A one-line message under the header, e.g. why Return did not open a LIVE row.
+    @Published var notice: String?
+
+    /// Which conversations the list shows when nothing is typed in the search field.
+    enum Filter: String, CaseIterable, Identifiable {
+        /// Coloured, or used in the last few days — the ones he actually goes back to.
+        case mine
+        case colored
+        case all
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .mine: return "Mine"
+            case .colored: return "Coloured"
+            case .all: return "All"
+            }
+        }
+    }
+
+    static let filterDefaultsKey = "ClaudeSessionsFilter"
+    /// "My last sessions": touched within this long.
+    static let recentWindow: TimeInterval = 3 * 86_400
+
+    /// Saved, so the list opens the way he left it — including after an app restart.
+    @Published var filter: Filter =
+        Filter(rawValue: UserDefaults.standard.string(forKey: ClaudeSessionsViewModel.filterDefaultsKey) ?? "")
+        ?? .mine
 
     /// session id -> the tab colour it last ran under. Mirrored from the store so a recolour while
     /// the window is open repaints the row.
@@ -51,17 +80,25 @@ final class ClaudeSessionsViewModel: ObservableObject {
                     let color = TerminalTabColor.closest(toHex: entry.hex)
                     return color == .none ? nil : color
                 }
-                if self.coloredOnly { self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query) }
+                if self.filter != .all { self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query) }
             }
             .store(in: &cancellables)
 
         // `dropFirst`: the initial value is applied by the sinks above.
-        $coloredOnly
+        $filter
             .dropFirst()
-            .sink { [weak self] only in
+            .sink { [weak self] filter in
                 guard let self else { return }
-                self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query, coloredOnly: only)
+                UserDefaults.standard.set(filter.rawValue, forKey: Self.filterDefaultsKey)
+                self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query, filter: filter)
             }
+            .store(in: &cancellables)
+
+        // A notice is about the row it was raised on; moving away from that row retires it.
+        $selectedID
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.notice = nil }
             .store(in: &cancellables)
     }
 
@@ -69,27 +106,31 @@ final class ClaudeSessionsViewModel: ObservableObject {
 
     func refresh() {
         ClaudeTranscriptIndex.shared.refresh()
-        liveIDs = ClaudeSessionRegistry.shared.runningSessionIDs()
+        refreshLive()
+    }
+
+    private func refreshLive() {
+        liveLocations = ClaudeSessionRegistry.shared.runningLocations()
+        liveIDs = Set(liveLocations.keys)
     }
 
     private func apply(_ sessions: [ClaudeTranscriptSummary]) {
-        liveIDs = ClaudeSessionRegistry.shared.runningSessionIDs()
+        refreshLive()
         rebuild(from: sessions, query: query)
     }
 
-    /// `coloredOnly` is a parameter because `@Published` sinks fire BEFORE the property changes;
-    /// reading `self.coloredOnly` inside that sink would see the old value.
+    /// `filter` is a parameter because `@Published` sinks fire BEFORE the property changes;
+    /// reading `self.filter` inside that sink would see the old value.
     private func rebuild(
         from sessions: [ClaudeTranscriptSummary],
         query: String,
-        coloredOnly: Bool? = nil
+        filter: Filter? = nil
     ) {
         totalCount = sessions.count
-        let onlyColored = coloredOnly ?? self.coloredOnly
         // `colors`, not the store: the store's own sink runs before its value lands.
-        let matching = sessions.filter {
-            Self.matches($0, query: query) && (!onlyColored || colors[$0.id] != nil)
-        }
+        let matching = Self.visible(
+            sessions, query: query, filter: filter ?? self.filter,
+            colored: Set(colors.keys), now: Date())
         sections = Self.group(matching, now: Date(), calendar: .current)
 
         // Keep the selection if it survived the filter, otherwise select the newest row so Return
@@ -100,6 +141,32 @@ final class ClaudeSessionsViewModel: ObservableObject {
     }
 
     // MARK: - Filtering and grouping
+
+    /// The rows to show.
+    ///
+    /// 🔴 A search looks through EVERYTHING, whatever the filter says. The filter answers "what do
+    /// I usually want"; typing a word answers "find this one", and finding nothing because a
+    /// filter was on reads as "that conversation is gone".
+    nonisolated static func visible(
+        _ sessions: [ClaudeTranscriptSummary],
+        query: String,
+        filter: Filter,
+        colored: Set<String>,
+        now: Date
+    ) -> [ClaudeTranscriptSummary] {
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if searching { return sessions.filter { matches($0, query: query) } }
+
+        switch filter {
+        case .all:
+            return sessions
+        case .colored:
+            return sessions.filter { colored.contains($0.id) }
+        case .mine:
+            let cutoff = now.addingTimeInterval(-recentWindow)
+            return sessions.filter { colored.contains($0.id) || $0.lastActivity >= cutoff }
+        }
+    }
 
     // `nonisolated` because none of these touch the view model's state. They are pure
     // functions of their arguments, which is what lets the tests call them directly instead of
@@ -268,8 +335,19 @@ final class ClaudeSessionsViewModel: ObservableObject {
 
         // A conversation that is running somewhere else must not be resumed: a second `claude` on
         // one transcript is two processes appending to the same file.
+        //
+        // It used to just beep, which left him with a row that did nothing and no reason why.
+        // Now it goes to where the conversation is, as far as that can be done from here.
         if liveIDs.contains(session.id), !target.isClipboard {
-            NSSound.beep()
+            guard let location = liveLocations[session.id] else {
+                NSSound.beep()
+                return
+            }
+            if ClaudeSessionRegistry.shared.reveal(location) {
+                ClaudeSessionsController.shared.hide()
+            } else {
+                notice = "Already running in \(location.label). Close it there to open it here."
+            }
             return
         }
 

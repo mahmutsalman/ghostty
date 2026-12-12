@@ -8,6 +8,14 @@ struct ClaudeSessionsView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let notice = viewModel.notice {
+                Text(notice)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
             Divider()
             ClaudeSessionsQuery(query: $viewModel.query) { event in
                 switch event {
@@ -37,7 +45,7 @@ struct ClaudeSessionsView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Spacer()
-            coloredOnlyToggle
+            filterPicker
         }
         // Leaves room for the traffic lights, which sit over the content with .fullSizeContentView.
         .padding(.leading, 78)
@@ -45,20 +53,19 @@ struct ClaudeSessionsView: View {
         .padding(.vertical, 12)
     }
 
-    /// Custom fork (Slice 9): the coloured conversations are the ones he marked as important.
-    private var coloredOnlyToggle: some View {
-        Button {
-            viewModel.coloredOnly.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: viewModel.coloredOnly ? "paintpalette.fill" : "paintpalette")
-                Text("Coloured only")
+    /// Mine = coloured or recent. The coloured conversations are the ones he marked as important,
+    /// the recent ones are what he was just doing; the other hundred are archive.
+    private var filterPicker: some View {
+        Picker("Show", selection: $viewModel.filter) {
+            ForEach(ClaudeSessionsViewModel.Filter.allCases) { filter in
+                Text(filter.title).tag(filter)
             }
-            .font(.system(size: 11, weight: viewModel.coloredOnly ? .semibold : .regular))
-            .foregroundStyle(viewModel.coloredOnly ? Color.accentColor : Color.secondary)
         }
-        .buttonStyle(.borderless)
-        .help("Show only conversations whose tab you coloured")
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .controlSize(.small)
+        .help("Mine: coloured, or used in the last 3 days. Search always looks through all of them.")
     }
 
     private var countLabel: String {
@@ -128,8 +135,10 @@ struct ClaudeSessionsView: View {
             VStack(spacing: 6) {
                 Text(viewModel.totalCount == 0
                      ? "No Claude Code conversations on disk"
-                     : viewModel.coloredOnly && viewModel.query.isEmpty
+                     : viewModel.filter == .colored && viewModel.query.isEmpty
                      ? "No coloured conversations yet. Colour a tab running claude."
+                     : viewModel.query.isEmpty
+                     ? "Nothing recent or coloured. Switch to All."
                      : "No conversation matches “\(viewModel.query)”")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
@@ -151,6 +160,7 @@ struct ClaudeSessionsView: View {
                                         session: session,
                                         isSelected: viewModel.selectedID == session.id,
                                         isLive: viewModel.liveIDs.contains(session.id),
+                                        liveWhere: viewModel.liveLocations[session.id]?.label,
                                         isChecked: viewModel.checkedIDs.contains(session.id),
                                         tabColor: viewModel.colors[session.id],
                                         onToggleCheck: { viewModel.toggleChecked(session.id) })
@@ -198,6 +208,8 @@ struct ClaudeSessionRow: View {
     let session: ClaudeTranscriptSummary
     let isSelected: Bool
     let isLive: Bool
+    /// "Terminal · ttys000" — LIVE alone does not say where, and "where" is usually another app.
+    var liveWhere: String?
     var isChecked: Bool = false
     /// Custom fork (Slice 9): the colour of the tab this conversation last ran in, if he gave it one.
     var tabColor: TerminalTabColor?
@@ -216,7 +228,7 @@ struct ClaudeSessionRow: View {
                 .buttonStyle(.plain)
                 .disabled(isLive)
                 .opacity(isLive ? 0.3 : 1)
-                .help(isLive ? "Running in another tab" : "Tick to open with others in a new window")
+                .help(isLive ? "Running in \(liveWhere ?? "another terminal")" : "Tick to open with others in a new window")
             }
             details
         }
@@ -247,7 +259,15 @@ struct ClaudeSessionRow: View {
                 Text(session.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                if isLive { livePill }
+                if isLive {
+                    livePill
+                    if let liveWhere {
+                        Text(liveWhere)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 8)
                 Text(Self.time(of: session.lastActivity))
                     .font(.system(size: 11, design: .monospaced))

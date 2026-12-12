@@ -45,17 +45,55 @@ final class ClaudeSessionRegistry {
         let sessionID: String
         let pid: Int?
         let cwd: String?
+        /// When the hook wrote this entry, local time, `2026-11-24T01:26:12`.
+        let updated: String?
 
         enum CodingKeys: String, CodingKey {
             case sessionID = "session_id"
-            case pid, cwd
+            case pid, cwd, updated
+        }
+
+        init(sessionID: String, pid: Int?, cwd: String? = nil, updated: String? = nil) {
+            self.sessionID = sessionID
+            self.pid = pid
+            self.cwd = cwd
+            self.updated = updated
+        }
+
+        var recordedAt: Date? {
+            guard let updated else { return nil }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"   // the hook writes local time, no zone
+            return formatter.date(from: updated)
         }
 
         /// Whether that `claude` is still running. Used to keep the menu from offering to resume a
         /// conversation into the tab that is already having it.
-        var isRunning: Bool {
-            guard let pid, pid > 0 else { return false }
-            return kill(pid_t(pid), 0) == 0
+        ///
+        /// 🔴 "A process has this pid" is not the question — pids are recycled, and a recycled one
+        /// made a dead conversation un-openable. See `ClaudeProcessProbe`.
+        var isRunning: Bool { isRunning(lookup: ClaudeProcessProbe.lookup) }
+
+        func isRunning(lookup: ClaudeProcessProbe.Lookup) -> Bool {
+            guard let pid, pid > 0, pid <= Int(Int32.max) else { return false }
+            return ClaudeProcessProbe.isSameClaude(lookup(pid_t(pid)), recordedAt: recordedAt)
+        }
+    }
+
+    /// Where a running conversation is: which terminal, and which app that terminal belongs to.
+    struct Location: Equatable {
+        let tty: String
+        let pid: pid_t
+        let appPID: pid_t?
+        let appName: String?
+
+        var isThisApp: Bool { appPID == getpid() }
+
+        /// "Terminal · ttys000", for the row and for the notice.
+        var label: String {
+            let app = isThisApp ? "another tab" : (appName ?? "another terminal")
+            return "\(app) · \(tty)"
         }
     }
 
@@ -244,6 +282,44 @@ final class ClaudeSessionRegistry {
     /// a second `claude` to a conversation another tab is still having.
     func runningSessionIDs() -> Set<String> {
         Set(entries.values.filter(\.isRunning).map(\.sessionID))
+    }
+
+    /// session id -> where it is running. The hook records `claude` from EVERY terminal app, so
+    /// "running" very often means "running in Terminal.app", not in a tab of ours.
+    func runningLocations() -> [String: Location] {
+        var result: [String: Location] = [:]
+        for (tty, entry) in entries where entry.isRunning {
+            guard let pid = entry.pid else { continue }
+            let appPID = ClaudeProcessProbe.owningApp(of: pid_t(pid))
+            let appName = appPID.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
+            result[entry.sessionID] = Location(tty: tty, pid: pid_t(pid), appPID: appPID, appName: appName)
+        }
+        return result
+    }
+
+    /// Go to where a running conversation is. In this app that is the exact tab; in another app
+    /// the best we can do is bring that app forward.
+    ///
+    /// Returns whether one of OUR tabs was focused.
+    @discardableResult
+    func reveal(_ location: Location) -> Bool {
+        if location.isThisApp {
+            for window in Self.terminalWindows() {
+                guard let controller = window.windowController as? BaseTerminalController else { continue }
+                for view in Array(controller.surfaceTree) {
+                    guard let name = view.surfaceModel?.ttyName,
+                          (name as NSString).lastPathComponent == location.tty
+                    else { continue }
+                    controller.focusSurface(view)
+                    return true
+                }
+            }
+            return false
+        }
+        if let appPID = location.appPID {
+            NSRunningApplication(processIdentifier: appPID)?.activate(options: [.activateAllWindows])
+        }
+        return false
     }
 
     /// Whether a `claude` is running in this tab right now — in which case there is nothing to

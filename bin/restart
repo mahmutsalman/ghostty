@@ -32,6 +32,9 @@ sleep 2
 # surface's cursor is not at a shell prompt (Surface.zig:958, confirm_close_surface = .true), so a
 # tab running \`claude\` would put a dialog in front of an unattended restart and stall it there.
 # These sessions end in a restart regardless; their transcripts are already on disk.
+# Tell the app a restart is coming, so it does not record these kills as "he closed them" and
+# empty the Restore Claude Tabs list (ClaudeTabSnapshot.restartMarker).
+touch "$HOME/Library/Application Support/Ghostty/claude-open-tabs.restarting"
 echo "[\$(date +%T)] ending claude sessions: \$(pgrep -x claude | tr '\n' ' ')"
 pkill -x claude 2>/dev/null || true
 sleep 3

@@ -197,9 +197,12 @@ final class ClaudeSessionRegistry {
         for window in Self.terminalWindows() {
             record(for: window)
         }
+        ClaudeTabSnapshot.shared.refreshSoon()
     }
 
     func record(for window: TerminalWindow) {
+        // Focus moves to a neighbour when a tab closes, so this is also the "a tab just closed" signal.
+        ClaudeTabSnapshot.shared.refreshSoon()
         guard let tty = Self.ttyName(of: window),
               let entry = entries[tty],
               entry.isRunning
@@ -325,8 +328,18 @@ final class ClaudeSessionRegistry {
     /// Whether a `claude` is running in this tab right now — in which case there is nothing to
     /// revive and offering to would type a command over a live conversation.
     func hasRunningClaude(in window: TerminalWindow) -> Bool {
-        guard let tty = Self.ttyName(of: window), let entry = entries[tty] else { return false }
-        return entry.isRunning
+        runningEntry(in: window) != nil
+    }
+
+    /// Every conversation the hook has seen as a real `claude` on a terminal, running or not.
+    func knownSessionIDs() -> Set<String> {
+        Set(entries.values.map(\.sessionID))
+    }
+
+    /// The `claude` running in this tab right now, if any. Used by `ClaudeTabSnapshot`.
+    func runningEntry(in window: TerminalWindow) -> Entry? {
+        guard let tty = Self.ttyName(of: window), let entry = entries[tty], entry.isRunning else { return nil }
+        return entry
     }
 
     // MARK: - Helpers

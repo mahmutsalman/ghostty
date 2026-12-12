@@ -242,6 +242,9 @@ class AppDelegate: NSObject,
         // a tab restored after a shutdown can offer to bring its conversation back.
         ClaudeSessionRegistry.shared.start()
 
+        // Custom fork: keep the list of open Claude tabs on disk, for "Restore Claude Tabs" (⌘⇧R).
+        ClaudeTabSnapshot.shared.start()
+
         // Custom fork: index every conversation Claude Code still has on disk. The registry above
         // only knows the ones it watched live; this reads the store itself, which is the only place
         // a session that died in a shutdown still exists. Indexed in the background at launch so
@@ -437,6 +440,12 @@ class AppDelegate: NSObject,
         // so remove them all now. In the future we may want to be
         // more selective and only remove surface-targeted notifications.
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+
+        // Custom fork: write the open Claude tabs one last time, then stop recording. Quitting kills
+        // every `claude`; recording that would turn "all open" into "all closed" and Restore would
+        // have nothing to bring back.
+        ClaudeTabSnapshot.shared.refreshNow()
+        ClaudeTabSnapshot.shared.freeze()
 
         // Custom fork (Slice 7): last chance to record what is running in each tab, and the point
         // at which tab titles are at their most descriptive. Must run BEFORE the flush below.
@@ -1076,6 +1085,12 @@ class AppDelegate: NSObject,
         ClaudeSessionsController.shared.toggle()
     }
 
+    /// Custom fork: put back every Claude tab that a quit, a crash or a ⌘W took away, ⌘⇧R.
+    /// See `ClaudeTabSnapshot`.
+    @IBAction func restoreClaudeTabs(_ sender: Any?) {
+        ClaudeTabSnapshot.shared.restoreAll()
+    }
+
     @IBAction func toggleSessionNotes(_ sender: Any?) {
         SessionNotesController.shared.toggle()
     }
@@ -1378,6 +1393,11 @@ extension AppDelegate: NSMenuItemValidation {
             // Float on top items only active if the key window is a primary
             // terminal window (not quick terminal).
             return NSApp.keyWindow is TerminalWindow
+
+        case #selector(restoreClaudeTabs(_:)):
+            let count = ClaudeTabSnapshot.shared.restorableCount
+            item.title = count == 0 ? "Restore Claude Tabs" : "Restore Claude Tabs (\(count))"
+            return count > 0
 
         case #selector(undo(_:)):
             if undoManager.canUndo {

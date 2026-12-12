@@ -383,6 +383,12 @@
                                     <action selector="showClaudeSessions:" target="bbz-4X-AYv" id="cSw-Ac-Cs2"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Restore Claude Tabs" keyEquivalent="R" id="rCT-Mn-Rt1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="restoreClaudeTabs:" target="bbz-4X-AYv" id="rCT-Ac-Rt2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Next Session Image" keyEquivalent="b" id="nSI-Mn-Im1">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                                 <connections>

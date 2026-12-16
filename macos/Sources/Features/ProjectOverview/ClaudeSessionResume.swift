@@ -21,6 +21,10 @@ enum ClaudeSessionResume {
         /// The tab he is looking at. Refuses when a `claude` is already live there.
         case tab(TerminalWindow)
 
+        /// A new tab in the SAME window as this one, right after it. Bring My Last Tabs uses it
+        /// to put a conversation back into the window it came from.
+        case tabAfter(TerminalWindow)
+
         /// Just the command, on the clipboard. Also the fallback for every failure below —
         /// whatever else goes wrong, he ends up holding the thing he asked for.
         case clipboard
@@ -68,8 +72,8 @@ enum ClaudeSessionResume {
             answerTrust(in: window, folder: workingDirectory, sessionID: sessionID)
             return window
 
-        case .newTab, .newWindow:
-            guard let window = launch(command, directory: workingDirectory, newWindow: target.isNewWindow)
+        case .newTab, .newWindow, .tabAfter:
+            guard let window = launch(command, directory: workingDirectory, target: target)
             else { return nil }
             restoreColor(of: sessionID, on: window)
             answerTrust(in: window, folder: workingDirectory, sessionID: sessionID)
@@ -142,16 +146,17 @@ enum ClaudeSessionResume {
     /// open-a-file path both use `initialInput`. And unlike typing into an existing surface there
     /// is no race: the core writes this to the pty as the subprocess starts.
     @MainActor
-    private static func launch(_ command: String, directory: String?, newWindow: Bool) -> TerminalWindow? {
+    private static func launch(_ command: String, directory: String?, target: Target) -> TerminalWindow? {
         guard let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return nil }
 
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = existingDirectory(directory)
         config.initialInput = command + "\n"
 
-        let parent = TerminalController.preferredParent?.window
+        var parent = TerminalController.preferredParent?.window
+        if case .tabAfter(let window) = target { parent = window }
         let controller: TerminalController?
-        if newWindow {
+        if target.isNewWindow {
             controller = TerminalController.newWindow(
                 ghostty, withBaseConfig: config, withParent: parent)
         } else {
@@ -170,6 +175,25 @@ enum ClaudeSessionResume {
         controller.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         return controller.window as? TerminalWindow
+    }
+
+    /// A plain shell tab in `directory`, after `parent` in its window, or a new window when there
+    /// is no parent. Bring My Last Tabs uses it for the tabs that were not running `claude`.
+    /// Nothing is typed: the folder is surface configuration, like everywhere else here.
+    @MainActor
+    static func openShell(directory: String?, after parent: TerminalWindow?) -> TerminalWindow? {
+        guard let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return nil }
+        var config = Ghostty.SurfaceConfiguration()
+        config.workingDirectory = existingDirectory(directory)
+        let controller: TerminalController?
+        if let parent {
+            controller = TerminalController.newTab(ghostty, from: parent, withBaseConfig: config)
+        } else {
+            controller = TerminalController.newWindow(
+                ghostty, withBaseConfig: config,
+                withParent: TerminalController.preferredParent?.window)
+        }
+        return controller?.window as? TerminalWindow
     }
 
     /// Type the command into a tab that already exists.

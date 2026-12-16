@@ -40,6 +40,10 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         /// When its tab was closed. `nil` = it was open the last time anything was seen, which is
         /// what a quit, a crash or a power cut all look like.
         var closedAt: Date?
+        /// Which window it was in (`TabLayoutModel` naming) and where that window was. Optional:
+        /// a list written before windows were recorded still decodes, and restores as before.
+        var windowID: String? = nil
+        var windowFrame: String? = nil
     }
 
     /// What one tab is running right now.
@@ -48,6 +52,8 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         var tabKey: String
         var cwd: String?
         var title: String?
+        var windowID: String? = nil
+        var windowFrame: String? = nil
     }
 
     static let closedGrace: TimeInterval = 30 * 60
@@ -77,7 +83,8 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         for (index, item) in live.enumerated() {
             result.append(Tab(
                 sessionID: item.sessionID, tabKey: item.tabKey, cwd: item.cwd, title: item.title,
-                order: index, lastSeenOpen: now, closedAt: nil))
+                order: index, lastSeenOpen: now, closedAt: nil,
+                windowID: item.windowID, windowFrame: item.windowFrame))
         }
 
         for var tab in tabs where !liveIDs.contains(tab.sessionID) {
@@ -162,6 +169,11 @@ final class ClaudeTabSnapshot {
         .appendingPathComponent("Library/Application Support/Ghostty/claude-open-tabs.json")
 
     private var model = ClaudeTabSnapshotModel()
+
+    /// Every tab, `claude` or not, and the window it was in. See `TabLayoutModel`.
+    static let layoutURL: URL = url.deletingLastPathComponent().appendingPathComponent("tab-layout.json")
+    private var layout = TabLayoutModel()
+    private var layoutSeen: Set<String> = []
     private var seenThisLaunch: Set<String> = []
     private var pending: DispatchWorkItem?
     private var timer: Timer?
@@ -232,12 +244,15 @@ final class ClaudeTabSnapshot {
 
     /// For the menu item's tooltip: what a click would bring back, by title.
     var restorableTitles: [String] {
-        candidates().map { $0.title ?? Self.short($0.sessionID) }
+        plan().flatMap { window in
+            window.items.map { $0.title ?? $0.sessionID.map(Self.short) ?? $0.cwd ?? "tab" }
+        }
     }
 
     private init() {
         needsSeed = !FileManager.default.fileExists(atPath: Self.url.path)
         load()
+        loadLayout()
     }
 
     func start() {
@@ -254,9 +269,9 @@ final class ClaudeTabSnapshot {
         frozen = true
     }
 
-    /// How many conversations a click would bring back. For the menu item's title.
+    /// How many tabs a click would bring back, conversations and plain tabs. For the menu item.
     var restorableCount: Int {
-        candidates().count
+        plan().reduce(0) { $0 + $1.items.count }
     }
 
     // MARK: - Recording
@@ -274,6 +289,7 @@ final class ClaudeTabSnapshot {
         if frozen { traceOnChange("refresh", "refresh skipped: quitting"); return }
         if isRestarting { traceOnChange("refresh", "refresh skipped: restart marker present"); return }
         seedIfNeeded()
+        refreshLayout()
         let live = Self.liveTabs()
         seenThisLaunch.formUnion(live.map(\.sessionID))
         // Seen running: the click that started it no longer needs to hold it.
@@ -325,46 +341,119 @@ final class ClaudeTabSnapshot {
         return result
     }
 
-    /// Bring every lost conversation back. A tab that came back from a restart and is sitting at an
-    /// idle prompt gets its own conversation; everything else opens as a new tab.
+    /// What a click would open, window by window.
+    private func plan() -> [TabRestorePlan.Window] {
+        TabRestorePlan.make(
+            claude: candidates(),
+            layout: layout.tabs,
+            openTabKeys: Set(Self.orderedTabs().map(Self.tabKey(of:))))
+    }
+
+    /// Bring back every lost tab, INTO THE WINDOW IT WAS IN. Three windows of tabs come back as
+    /// three windows, in their old order, with their colours and folders.
     ///
-    /// Returns how many were opened.
+    /// - a window that is already open (Ghostty restored it, or one of its tabs survived) gets its
+    ///   missing tabs back at its end;
+    /// - a window that is gone is rebuilt as a new window, where it was on screen;
+    /// - a conversation whose tab is open at an idle prompt gets typed back into that tab;
+    ///   anything else opens as a new tab.
+    ///
+    /// Returns how many tabs were opened or resumed.
     @discardableResult
     func restoreAll() -> Int {
         refreshNow()
-        let tabs = candidates()
-        trace("restore clicked: \(tabs.count) to bring back")
-        guard !tabs.isEmpty else {
+        let windows = plan()
+        let total = windows.reduce(0) { $0 + $1.items.count }
+        trace("restore clicked: \(total) tabs in \(windows.count) windows")
+        guard total > 0 else {
             NSSound.beep()
             return 0
         }
 
-        let byKey = Dictionary(
-            Self.orderedTabs().map { (Self.tabKey(of: $0), $0) },
-            uniquingKeysWith: { first, _ in first })
+        let open = Self.orderedTabs()
+        let byKey = Dictionary(open.map { (Self.tabKey(of: $0), $0) }, uniquingKeysWith: { a, _ in a })
+        // Each open tab's window, under the name the layout uses for it now.
+        let windowOf = Dictionary(
+            layout.tabs.compactMap { tab in byKey[tab.tabKey].map { (tab.windowID, $0) } },
+            uniquingKeysWith: { a, _ in a })
 
         var opened = 0
-        for tab in tabs {
-            let target: ClaudeSessionResume.Target
-            if let window = byKey[tab.tabKey], Self.isIdleShell(window) {
-                target = .tab(window)
-            } else {
-                target = .newTab
+        var consumed = Set<String>()
+        for window in windows {
+            // The tab new tabs are added after. `nil` = this window has to be rebuilt.
+            var last: TerminalWindow?
+            if window.windowID.isEmpty {
+                last = TerminalController.preferredParent?.window as? TerminalWindow
+            } else if let anchor = windowOf[window.windowID]
+                        ?? window.items.lazy.compactMap({ byKey[$0.tabKey] }).first {
+                last = (anchor.tabGroup?.windows.last as? TerminalWindow) ?? anchor
             }
-            let started = ClaudeSessionResume.resumeInTab(
-                sessionID: tab.sessionID, workingDirectory: tab.cwd, in: target)
-            let ok = started != nil
-            // (The trust prompt is answered by `ClaudeSessionResume` itself, for every resume.)
-            var place = "new tab"
-            if case .tab = target { place = "idle tab" }
-            trace("  \(Self.short(tab.sessionID)) \"\(tab.title ?? "")\" -> \(place): \(ok ? "ok" : "FAILED")")
-            if ok {
-                restoredAt[tab.sessionID] = Date()
+            var rebuilt: TerminalWindow?
+            trace(" window \(Self.short(window.windowID)): \(window.items.count) tabs -> \(last == nil ? "new window" : "existing window")")
+
+            for item in window.items {
+                let placed: TerminalWindow?
+                var place: String
+                if let existing = byKey[item.tabKey] {
+                    // Its tab is open: only a conversation can be missing from it.
+                    guard let sessionID = item.sessionID else { continue }
+                    let target: ClaudeSessionResume.Target =
+                        Self.isIdleShell(existing) ? .tab(existing) : .tabAfter(existing)
+                    place = Self.isIdleShell(existing) ? "its idle tab" : "tab next to it"
+                    placed = ClaudeSessionResume.resumeInTab(
+                        sessionID: sessionID, workingDirectory: item.cwd, in: target)
+                    if case .tabAfter = target, let placed { last = placed }
+                } else {
+                    if let sessionID = item.sessionID {
+                        placed = ClaudeSessionResume.resumeInTab(
+                            sessionID: sessionID, workingDirectory: item.cwd,
+                            in: last.map { .tabAfter($0) } ?? .newWindow)
+                    } else {
+                        placed = ClaudeSessionResume.openShell(directory: item.cwd, after: last)
+                    }
+                    place = last == nil ? "new window" : "new tab"
+                    if let placed {
+                        if last == nil { rebuilt = placed }
+                        last = placed
+                    }
+                }
+
+                guard let placed else {
+                    trace("  \(Self.label(item)) -> \(place): FAILED")
+                    continue
+                }
+                // His colour on the tab, unless the conversation already brought its own back.
+                if let raw = item.color, let color = TerminalTabColor(rawValue: raw),
+                   color != .none, placed.userTabColor == .none {
+                    placed.setUserTabColor(color)
+                }
+                if let sessionID = item.sessionID { restoredAt[sessionID] = Date() }
+                if byKey[item.tabKey] == nil { consumed.insert(item.tabKey) }
                 opened += 1
+                trace("  \(Self.label(item)) -> \(place): ok")
+            }
+
+            // Put a rebuilt window back where it was. After the cascade, which runs a tick later.
+            if let rebuilt, let frameString = window.frame {
+                let frame = NSRectFromString(frameString)
+                if frame.width > 100, frame.height > 100 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        rebuilt.setFrame(frame, display: true)
+                    }
+                }
             }
         }
-        Self.logger.info("restored \(opened, privacy: .public) of \(tabs.count, privacy: .public) Claude tabs")
+
+        // The old keys now live on under new tabs: never offer them again.
+        layout.forget(consumed)
+        saveLayout()
+        Self.logger.info("restored \(opened, privacy: .public) of \(total, privacy: .public) tabs")
         return opened
+    }
+
+    private static func label(_ item: TabRestorePlan.Item) -> String {
+        let id = item.sessionID.map(short) ?? "shell"
+        return "\(id) \"\(item.title ?? item.cwd ?? "")\""
     }
 
     private func seedIfNeeded() {
@@ -406,8 +495,65 @@ final class ClaudeTabSnapshot {
         return result
     }
 
+    /// Every open tab with its window's name and frame, in order. See `TabLayoutModel`.
+    static func placedTabs() -> [(tab: TerminalWindow, windowID: String, frame: String)] {
+        var result: [(tab: TerminalWindow, windowID: String, frame: String)] = []
+        var seen = Set<ObjectIdentifier>()
+        let windows = NSApp.windows.compactMap { $0 as? TerminalWindow }
+            .sorted { $0.windowNumber < $1.windowNumber }
+        for window in windows where !seen.contains(ObjectIdentifier(window)) {
+            let group = window.tabGroup?.windows.compactMap { $0 as? TerminalWindow } ?? [window]
+            guard let first = group.first else { continue }
+            let windowID = tabKey(of: first)
+            let frame = NSStringFromRect((window.tabGroup?.selectedWindow ?? window).frame)
+            for tab in group where !seen.contains(ObjectIdentifier(tab)) {
+                seen.insert(ObjectIdentifier(tab))
+                result.append((tab, windowID, frame))
+            }
+        }
+        return result
+    }
+
+    private static func title(of window: TerminalWindow) -> String? {
+        let controller = window.windowController as? BaseTerminalController
+        let title = (controller?.titleOverride ?? window.title)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
+    }
+
+    /// Record every open tab's window, folder, title and colour.
+    private func refreshLayout() {
+        let now = Date()
+        let live = Self.placedTabs().enumerated().map { index, placed in
+            TabLayoutModel.Tab(
+                tabKey: Self.tabKey(of: placed.tab),
+                windowID: placed.windowID,
+                windowFrame: placed.frame,
+                order: index,
+                cwd: ClaudeSessionRegistry.workingDirectory(of: placed.tab),
+                title: Self.title(of: placed.tab),
+                color: placed.tab.userTabColor == .none ? nil : placed.tab.userTabColor.rawValue,
+                lastSeenOpen: now)
+        }
+        layoutSeen.formUnion(live.map(\.tabKey))
+        var next = layout
+        next.update(live: live, seenThisLaunch: layoutSeen, now: now)
+        // `lastSeenOpen` moves every refresh; only write when something he would notice changed.
+        let shape = { (model: TabLayoutModel) in
+            model.tabs.map { "\($0.tabKey)|\($0.windowID)|\($0.order)|\($0.cwd ?? "")|\($0.color ?? 0)|\($0.windowFrame ?? "")" }
+        }
+        let changed = shape(next) != shape(layout)
+        layout = next
+        if changed {
+            let windows = Set(next.tabs.map(\.windowID)).count
+            traceOnChange("layout", "layout: \(next.tabs.count) tabs in \(windows) windows")
+            saveLayout()
+        }
+    }
+
     private static func liveTabs() -> [ClaudeTabSnapshotModel.Live] {
-        orderedTabs().compactMap { window in
+        placedTabs().compactMap { placed in
+            let window = placed.tab
             guard let entry = ClaudeSessionRegistry.shared.runningEntry(in: window) else { return nil }
             let controller = window.windowController as? BaseTerminalController
             let title = (controller?.titleOverride ?? window.title)
@@ -416,7 +562,9 @@ final class ClaudeTabSnapshot {
                 sessionID: entry.sessionID,
                 tabKey: tabKey(of: window),
                 cwd: entry.cwd ?? ClaudeSessionRegistry.workingDirectory(of: window),
-                title: title.isEmpty ? nil : title)
+                title: title.isEmpty ? nil : title,
+                windowID: placed.windowID,
+                windowFrame: placed.frame)
         }
     }
 
@@ -450,6 +598,30 @@ final class ClaudeTabSnapshot {
             model = try decoder.decode(ClaudeTabSnapshotModel.self, from: data)
         } catch {
             Self.logger.error("claude-open-tabs.json did not decode: \(error, privacy: .public)")
+        }
+    }
+
+    private func loadLayout() {
+        guard let data = try? Data(contentsOf: Self.layoutURL) else { return }
+        do {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            layout = try decoder.decode(TabLayoutModel.self, from: data)
+        } catch {
+            Self.logger.error("tab-layout.json did not decode: \(error, privacy: .public)")
+        }
+    }
+
+    private func saveLayout() {
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try FileManager.default.createDirectory(
+                at: Self.layoutURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoder.encode(layout).write(to: Self.layoutURL, options: .atomic)
+        } catch {
+            Self.logger.error("could not write tab-layout.json: \(error, privacy: .public)")
         }
     }
 

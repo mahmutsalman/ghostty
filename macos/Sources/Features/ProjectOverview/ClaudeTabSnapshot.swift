@@ -289,6 +289,11 @@ final class ClaudeTabSnapshot {
         frozen = true
     }
 
+    /// How many windows the tabs came from, for "Bring Back as N Windows".
+    var restorableWindowCount: Int {
+        plan().filter { !$0.items.isEmpty }.count
+    }
+
     /// How many tabs a click would bring back, conversations and plain tabs. For the menu item.
     var restorableCount: Int {
         plan().reduce(0) { $0 + $1.items.count }
@@ -381,11 +386,11 @@ final class ClaudeTabSnapshot {
     ///
     /// Returns how many tabs were opened or resumed.
     @discardableResult
-    func restoreAll() -> Int {
+    func restoreAll(separateWindows: Bool = false) -> Int {
         refreshNow()
         let windows = plan()
         let total = windows.reduce(0) { $0 + $1.items.count }
-        trace("restore clicked: \(total) tabs in \(windows.count) windows")
+        trace("restore clicked: \(total) tabs in \(windows.count) windows, \(separateWindows ? "as separate windows" : "all into one window")")
         guard total > 0 else {
             NSSound.beep()
             return 0
@@ -398,16 +403,14 @@ final class ClaudeTabSnapshot {
             layout.tabs.compactMap { tab in byKey[tab.tabKey].map { (tab.windowID, $0) } },
             uniquingKeysWith: { a, _ in a })
 
-        // Which windows have nowhere to go but a new window.
-        let anchorless = windows.filter { window in
-            !window.windowID.isEmpty && windowOf[window.windowID] == nil
-                && !window.items.contains { byKey[$0.tabKey] != nil }
-        }.count
-        guard let rebuildWindows = confirmNewWindows(windows, anchorless: anchorless) else {
-            trace("restore cancelled at the new-window question")
-            return 0
-        }
-        if !rebuildWindows { trace(" into the front window, not \(anchorless) new windows") }
+        // 🔴 2026-12-16, his rule: ONE window unless he asks for more. A click once opened four
+        // windows. Tabs whose own window is open still go home; everything else goes into one
+        // window — the one in front. Separate windows only from "Bring Back as N Windows".
+        let rebuildWindows = separateWindows
+        // The empty window Ghostty opens on launch: closed once the real tabs are back.
+        let starter = Self.untouchedStarterTab(open, remembered: windows)
+        // One-window mode: the window everything without a home goes into.
+        var oneWindow: TerminalWindow?
 
         var opened = 0
         var consumed = Set<String>()
@@ -415,13 +418,15 @@ final class ClaudeTabSnapshot {
             // The tab new tabs are added after. `nil` = this window has to be rebuilt.
             var last: TerminalWindow?
             if window.windowID.isEmpty {
-                last = TerminalController.preferredParent?.window as? TerminalWindow
+                let front = oneWindow ?? (TerminalController.preferredParent?.window as? TerminalWindow)
+                last = (front?.tabGroup?.windows.last as? TerminalWindow) ?? front
             } else if let anchor = windowOf[window.windowID]
                         ?? window.items.lazy.compactMap({ byKey[$0.tabKey] }).first {
                 last = (anchor.tabGroup?.windows.last as? TerminalWindow) ?? anchor
             }
+            let homeless = last == nil || window.windowID.isEmpty
             if last == nil && !rebuildWindows {
-                let front = TerminalController.preferredParent?.window as? TerminalWindow
+                let front = oneWindow ?? (TerminalController.preferredParent?.window as? TerminalWindow)
                 last = (front?.tabGroup?.windows.last as? TerminalWindow) ?? front
             }
             var rebuilt: TerminalWindow?
@@ -463,11 +468,22 @@ final class ClaudeTabSnapshot {
                    color != .none, placed.userTabColor == .none {
                     placed.setUserTabColor(color)
                 }
+                // A rebuilt tab gets its OLD identity back: its images, notes and colour are keyed
+                // by it, and next time it is "the same tab" again, not a stranger.
+                if byKey[item.tabKey] == nil,
+                   item.tabKey.hasPrefix(SessionKey.tabPrefix),
+                   let id = UUID(uuidString: String(item.tabKey.dropFirst(SessionKey.tabPrefix.count))),
+                   !open.contains(where: { $0.projectNoteID == id }) {
+                    placed.projectNoteID = id
+                    SessionBackgroundController.shared.apply(to: placed, force: true)
+                }
                 if let sessionID = item.sessionID { restoredAt[sessionID] = Date() }
                 if byKey[item.tabKey] == nil { consumed.insert(item.tabKey) }
                 opened += 1
                 trace("  \(Self.label(item)) -> \(place): ok")
             }
+
+            if !rebuildWindows, homeless, oneWindow == nil { oneWindow = last }
 
             // Put a rebuilt window back where it was. After the cascade, which runs a tick later.
             if let rebuilt, let frameString = window.frame {
@@ -478,6 +494,11 @@ final class ClaudeTabSnapshot {
                     }
                 }
             }
+        }
+
+        if let starter, opened > 0, Self.isIdleShell(starter) {
+            trace(" closing the empty starting tab")
+            (starter.windowController as? TerminalController)?.closeTab(nil)
         }
 
         // The old keys now live on under new tabs: never offer them again.
@@ -503,27 +524,14 @@ final class ClaudeTabSnapshot {
         TabSidebar.setNeedsRefresh()
     }
 
-    /// Opening WINDOWS is the one thing a click must never surprise him with (2026-12-16: four
-    /// windows). Say what will happen and let him choose. `nil` = cancelled; `true` = rebuild the
-    /// windows; `false` = put those tabs into the window in front instead.
-    private func confirmNewWindows(_ windows: [TabRestorePlan.Window], anchorless: Int) -> Bool? {
-        guard anchorless > 0 else { return true }
-        let tabs = windows.reduce(0) { $0 + $1.items.count }
-        let plural = anchorless == 1 ? "" : "s"
-        let alert = NSAlert()
-        alert.messageText = "Bring back \(tabs) tab\(tabs == 1 ? "" : "s")?"
-        alert.informativeText =
-            "\(anchorless) window\(plural) from last time \(anchorless == 1 ? "is" : "are") not open, "
-            + "so \(anchorless == 1 ? "it" : "they") would open as new window\(plural).\n\n"
-            + restorableTitles.prefix(12).joined(separator: "\n")
-        alert.addButton(withTitle: "Open \(anchorless) New Window\(plural)")
-        alert.addButton(withTitle: "All Into This Window")
-        alert.addButton(withTitle: "Cancel")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return true
-        case .alertSecondButtonReturn: return false
-        default: return nil
-        }
+    /// The single empty tab of a fresh launch, if that is all that is open and it is not one of
+    /// the tabs being brought back.
+    private static func untouchedStarterTab(
+        _ open: [TerminalWindow], remembered: [TabRestorePlan.Window]
+    ) -> TerminalWindow? {
+        guard open.count == 1, let tab = open.first, isIdleShell(tab) else { return nil }
+        let keys = Set(remembered.flatMap { $0.items.map(\.tabKey) })
+        return keys.contains(tabKey(of: tab)) ? nil : tab
     }
 
     private static func label(_ item: TabRestorePlan.Item) -> String {

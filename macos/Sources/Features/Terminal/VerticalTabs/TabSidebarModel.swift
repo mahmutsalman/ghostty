@@ -198,6 +198,11 @@ final class TabSidebarModel: ObservableObject {
         TabSidebar.setNeedsRefresh()
     }
 
+    func bringLastTabsAsWindows() {
+        ClaudeTabSnapshot.shared.restoreAll(separateWindows: true)
+        TabSidebar.setNeedsRefresh()
+    }
+
     func forgetLastTabs() {
         ClaudeTabSnapshot.shared.forgetAll()
         TabSidebar.setNeedsRefresh()

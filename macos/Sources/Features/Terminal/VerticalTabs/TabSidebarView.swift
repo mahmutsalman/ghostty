@@ -50,7 +50,11 @@ struct TabSidebarView: View {
                 Text(model.restorable == 0 ? "Bring My Last Tabs" : "Bring My Last Tabs (\(model.restorable))")
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                Text("⌘⇧R").foregroundStyle(.secondary).font(.system(size: 10))
+                if model.restorable == 0 {
+                    Text("⌘⇧R").foregroundStyle(.secondary).font(.system(size: 10))
+                } else {
+                    Color.clear.frame(width: 16)    // room for the ✕ on top
+                }
             }
             .font(.system(size: 12, weight: .semibold))
             .padding(.horizontal, 10)
@@ -66,6 +70,12 @@ struct TabSidebarView: View {
         .disabled(model.restorable == 0)
         .help(model.restorable == 0 ? "Nothing to bring back: every tab is open" : model.restorableTooltip)
         .contextMenu {
+            Button("Bring Back Into One Window", action: model.bringLastTabs)
+            let windows = ClaudeTabSnapshot.shared.restorableWindowCount
+            if windows > 1 {
+                Button("Bring Back as \(windows) Windows", action: model.bringLastTabsAsWindows)
+            }
+            Divider()
             Button("Forget Last Tabs", action: model.forgetLastTabs)
         }
         .overlay(alignment: .trailing) {
@@ -76,7 +86,7 @@ struct TabSidebarView: View {
                         .foregroundStyle(.white.opacity(0.85))
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, 44)
+                .padding(.trailing, 10)
                 .help("Forget Last Tabs: keep only what is open now")
             }
         }

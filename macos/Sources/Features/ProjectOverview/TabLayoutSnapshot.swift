@@ -66,7 +66,7 @@ struct TabLayoutModel: Codable, Equatable {
         for var tab in tabs where liveByKey[tab.tabKey] == nil {
             if seenThisLaunch.contains(tab.tabKey) { continue }          // closed by him, this launch
             if now.timeIntervalSince(tab.lastSeenOpen) > Self.maxAge { continue }
-            if let current = launch, let seen = tab.launch, seen < current - 1 { continue }
+            if let current = launch, (tab.launch ?? 0) < current - 1 { continue }
             if let name = renamed[tab.windowID] { tab.windowID = name }
             tab.order += live.count                                      // after the open ones
             result.append(tab)
@@ -121,8 +121,11 @@ enum TabRestorePlan {
         for tab in claude {
             let placed = layoutByKey[tab.tabKey]
             covered.insert(tab.tabKey)
+            // A tab he CLOSED comes back into the window in front, never as a window of its own:
+            // closing a whole window is a decision, not something a power cut did (2026-12-16).
+            let closed = tab.closedAt != nil
             entries.append(Entry(
-                windowID: placed?.windowID ?? tab.windowID ?? "",
+                windowID: closed ? "" : (placed?.windowID ?? tab.windowID ?? ""),
                 frame: placed?.windowFrame ?? tab.windowFrame,
                 // A closed coloured tab is no longer in the layout: after everything that is.
                 order: placed?.order ?? (layout.count + tab.order),

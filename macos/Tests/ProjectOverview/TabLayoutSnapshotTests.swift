@@ -48,6 +48,16 @@ struct TabLayoutSnapshotTests {
         #expect(layout.tabs.map(\.tabKey) == ["a1"])
     }
 
+    /// 2026-12-16: he closed a whole window; one click rebuilt it as a new window.
+    @Test func aClosedTabNeverRebuildsAWindowOfItsOwn() {
+        var layout = Self.threeWindows()
+        layout.update(live: [], seenThisLaunch: [], now: Self.t0)
+        var closed = Self.claude("s1", tab: "c2", window: "c1", order: 0)
+        closed.closedAt = Self.t0
+        let plan = TabRestorePlan.make(claude: [closed], layout: [], openTabKeys: [])
+        #expect(plan.map(\.windowID) == [""])          // "" = the window in front
+    }
+
     @Test func aPowerCutBringsBackThreeWindowsNotOne() {
         // New launch, nothing restored natively: every remembered tab is waiting.
         var layout = Self.threeWindows()

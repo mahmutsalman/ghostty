@@ -198,6 +198,11 @@ final class TabSidebarModel: ObservableObject {
         TabSidebar.setNeedsRefresh()
     }
 
+    func forgetLastTabs() {
+        ClaudeTabSnapshot.shared.forgetAll()
+        TabSidebar.setNeedsRefresh()
+    }
+
     func toggleCollapsed(_ section: TabSidebarSection) {
         if collapsed.contains(section.id) { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
     }

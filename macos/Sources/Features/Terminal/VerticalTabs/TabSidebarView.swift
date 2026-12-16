@@ -65,6 +65,21 @@ struct TabSidebarView: View {
         )
         .disabled(model.restorable == 0)
         .help(model.restorable == 0 ? "Nothing to bring back: every tab is open" : model.restorableTooltip)
+        .contextMenu {
+            Button("Forget Last Tabs", action: model.forgetLastTabs)
+        }
+        .overlay(alignment: .trailing) {
+            // The reset he asked for (2026-12-16): one click, and the offer is gone.
+            if model.restorable > 0 {
+                Button(action: model.forgetLastTabs) {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 44)
+                .help("Forget Last Tabs: keep only what is open now")
+            }
+        }
     }
 
     // MARK: - Sections

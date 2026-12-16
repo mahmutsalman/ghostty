@@ -109,7 +109,10 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
             // A tab that was only offered through a whole launch and never taken (its tab came back
             // empty and he left it) is not his last tab. Without this, every restart carried it
             // forward again and one click resumed six conversations he had walked away from.
-            if tab.closedAt == nil, let current = launch, let ran = tab.ranInLaunch, ran < current - 1 {
+            // 🔴 Same day, second scar: a list written before launches were counted is launch 0 —
+            // kept for the one launch that upgrades, then gone. And a tab closed in one launch is
+            // offered through the next one only, never forever.
+            if let current = launch, (tab.ranInLaunch ?? 0) < current - 1 {
                 continue
             }
             tab.order += live.count                // after the live ones, in their old order
@@ -395,6 +398,17 @@ final class ClaudeTabSnapshot {
             layout.tabs.compactMap { tab in byKey[tab.tabKey].map { (tab.windowID, $0) } },
             uniquingKeysWith: { a, _ in a })
 
+        // Which windows have nowhere to go but a new window.
+        let anchorless = windows.filter { window in
+            !window.windowID.isEmpty && windowOf[window.windowID] == nil
+                && !window.items.contains { byKey[$0.tabKey] != nil }
+        }.count
+        guard let rebuildWindows = confirmNewWindows(windows, anchorless: anchorless) else {
+            trace("restore cancelled at the new-window question")
+            return 0
+        }
+        if !rebuildWindows { trace(" into the front window, not \(anchorless) new windows") }
+
         var opened = 0
         var consumed = Set<String>()
         for window in windows {
@@ -405,6 +419,10 @@ final class ClaudeTabSnapshot {
             } else if let anchor = windowOf[window.windowID]
                         ?? window.items.lazy.compactMap({ byKey[$0.tabKey] }).first {
                 last = (anchor.tabGroup?.windows.last as? TerminalWindow) ?? anchor
+            }
+            if last == nil && !rebuildWindows {
+                let front = TerminalController.preferredParent?.window as? TerminalWindow
+                last = (front?.tabGroup?.windows.last as? TerminalWindow) ?? front
             }
             var rebuilt: TerminalWindow?
             trace(" window \(Self.short(window.windowID)): \(window.items.count) tabs -> \(last == nil ? "new window" : "existing window")")
@@ -467,6 +485,45 @@ final class ClaudeTabSnapshot {
         saveLayout()
         Self.logger.info("restored \(opened, privacy: .public) of \(total, privacy: .public) tabs")
         return opened
+    }
+
+    /// "Forget Last Tabs": keep only what is open and running right now. Nothing else is offered
+    /// until the app next goes away. Only the pointers go; every transcript stays in ⌘⇧C.
+    func forgetAll() {
+        refreshNow()
+        let running = ClaudeSessionRegistry.shared.runningSessionIDs()
+        let before = model.tabs.count
+        model.tabs.removeAll { !running.contains($0.sessionID) }
+        let open = Set(Self.orderedTabs().map(Self.tabKey(of:)))
+        layout.tabs.removeAll { !open.contains($0.tabKey) }
+        restoredAt = [:]
+        save()
+        saveLayout()
+        trace("forget clicked: kept \(model.tabs.count) running of \(before)")
+        TabSidebar.setNeedsRefresh()
+    }
+
+    /// Opening WINDOWS is the one thing a click must never surprise him with (2026-12-16: four
+    /// windows). Say what will happen and let him choose. `nil` = cancelled; `true` = rebuild the
+    /// windows; `false` = put those tabs into the window in front instead.
+    private func confirmNewWindows(_ windows: [TabRestorePlan.Window], anchorless: Int) -> Bool? {
+        guard anchorless > 0 else { return true }
+        let tabs = windows.reduce(0) { $0 + $1.items.count }
+        let plural = anchorless == 1 ? "" : "s"
+        let alert = NSAlert()
+        alert.messageText = "Bring back \(tabs) tab\(tabs == 1 ? "" : "s")?"
+        alert.informativeText =
+            "\(anchorless) window\(plural) from last time \(anchorless == 1 ? "is" : "are") not open, "
+            + "so \(anchorless == 1 ? "it" : "they") would open as new window\(plural).\n\n"
+            + restorableTitles.prefix(12).joined(separator: "\n")
+        alert.addButton(withTitle: "Open \(anchorless) New Window\(plural)")
+        alert.addButton(withTitle: "All Into This Window")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return true
+        case .alertSecondButtonReturn: return false
+        default: return nil
+        }
     }
 
     private static func label(_ item: TabRestorePlan.Item) -> String {

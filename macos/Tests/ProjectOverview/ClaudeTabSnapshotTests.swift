@@ -58,12 +58,29 @@ struct ClaudeTabSnapshotTests {
         #expect(model.toRestore(running: [], now: next).map(\.sessionID) == ["a"])
     }
 
-    @Test func aListWrittenBeforeLaunchesWereCountedStillOffersEverything() {
+    @Test func aListFromBeforeLaunchesWereCountedIsKeptForOneLaunchOnly() {
         var model = Self.threeOpen()                  // no launch numbers at all
         let later = Self.t0.addingTimeInterval(3600)
-        model.update(live: [], openTabKeys: ["tab:1", "tab:2", "tab:3"], seenThisLaunch: [],
-                     launch: 5, now: later)
+        let open: Set<String> = ["tab:1", "tab:2", "tab:3"]
+        model.update(live: [], openTabKeys: open, seenThisLaunch: [], launch: 1, now: later)
         #expect(model.toRestore(running: [], now: later).map(\.sessionID) == ["a", "b", "c"])
+        // 2026-12-16: kept forever, they came back after every restart. One launch, then gone.
+        model.update(live: [], openTabKeys: open, seenThisLaunch: [], launch: 2, now: later)
+        #expect(model.toRestore(running: [], now: later).isEmpty)
+    }
+
+    @Test func aColouredTabClosedOneLaunchAgoIsNotOfferedAfterTheNext() {
+        var model = Model()
+        model.update(live: [Self.live("a", tab: "1")], openTabKeys: ["tab:1"],
+                     seenThisLaunch: ["a"], colored: ["a"], launch: 1, now: Self.t0)
+        model.update(live: [], openTabKeys: [], seenThisLaunch: ["a"], colored: ["a"],
+                     launch: 1, now: Self.t0)            // he closes it
+        model.update(live: [], openTabKeys: [], seenThisLaunch: [], colored: ["a"],
+                     launch: 2, now: Self.t0)
+        #expect(model.toRestore(running: [], colored: ["a"], now: Self.t0).map(\.sessionID) == ["a"])
+        model.update(live: [], openTabKeys: [], seenThisLaunch: [], colored: ["a"],
+                     launch: 3, now: Self.t0)
+        #expect(model.toRestore(running: [], colored: ["a"], now: Self.t0).isEmpty)
     }
 
     @Test func aTabClosedByMistakeComesBack() {

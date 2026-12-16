@@ -1,6 +1,6 @@
 # Status — Ghostty Kinesin (custom fork)
 
-**Last updated**: 2026-09-07
+**Last updated**: 2026-12-16
 **State**: shipped and in daily use. `/Applications/Ghostty Kinesin.app` replaced the official
 Ghostty; it is Mahmut's terminal now.
 
@@ -34,6 +34,9 @@ reopens the Claude session.
 | `⌘⇧O`, `⌘V` | the grid, and paste an image onto the selected card |
 | `⌘⇧C` | Claude Sessions — every conversation on disk, by day, searchable |
 | `⌘⇧↩` | project notes panel |
+| `⌘⇧R` | **Bring My Last Tabs** — rebuild every window and tab that is missing (12-16) |
+| `⌘⇧E` | Vertical Tabs on/off (on by default; off brings the native tab bar back) (12-16) |
+| `⌘⇧L` | open favourite Claude sessions |
 
 🔴 Three rules learned the hard way: **shortcuts must be ⌘-based menu items** (Ghostty gives Tab and
 arrows to the terminal surface before any window handler sees them — ⌥Tab was built, never fired,
@@ -84,6 +87,38 @@ mirror — merge **upstream → custom/features**, never the reverse.
 - ADR-0004 — the app never deletes a session image
 - ADR-0003 — per-tab background image via `ghostty_surface_update_config`, no Zig changes
 - ADR-0002 — active-tab colour via the ProjectTwitch file bridge
+
+## 2026-12-16 — Vertical tabs + window-aware "Bring My Last Tabs"
+
+Commits `f5b71910c` (restore) and `dcbb14abb` (sidebar). Unit-tested (32 green in
+TabLayoutSnapshotTests + ClaudeTabSnapshotTests + TabSidebarGroupingTests, two sabotages went red).
+🟡 **Not yet operated in a real app** — he was working, so the PID-isolated e2e was skipped.
+The first ship IS the first real run; check the list below right after it.
+
+**Bring My Last Tabs (⌘⇧R, and the button at the top of the sidebar).** `ClaudeTabSnapshot` now
+also writes `~/Library/Application Support/Ghostty/tab-layout.json`: EVERY tab (shell or claude)
+with window id (= tabKey of the window's first tab), order, cwd, title, colour, window frame.
+`TabRestorePlan.make` merges it with `claude-open-tabs.json` and groups by window; `restoreAll()`
+rebuilds window by window (a window still open gets its missing tabs back; a gone one is a new
+window at its old frame). Restored keys are forgotten → a second click opens nothing. Entries
+older than 7 days drop. Old JSON without windows still decodes (goes to the front window).
+⚠️ The layout file only starts being written by the new build — the first restore after the
+first ship has no window info for tabs that were never seen by it.
+
+**Vertical tabs.** Native tabs are kept (⌘1–9, state restore, colours all unchanged); the native
+bar is hidden with `toggleTabBar` and a SwiftUI sidebar (230 pt) is pinned into
+`TerminalViewContainer`. Rows grouped by tab colour (collapsible, persisted), plain tabs last; ✕
+goes through the normal close path (confirmation kept); right-click = colour / move to new
+window / close. Files: `macos/Sources/Features/Terminal/VerticalTabs/`.
+
+**Check after the first ship** (not verified yet):
+- native tab bar stays hidden when new tabs open; sidebar doesn't overlap the titlebar
+- click row N selects tab N; ⌘3 still works; fold a group; ✕ asks before closing a busy tab
+- ⌘⇧E brings the native bar back
+- 2 windows → quit → reopen → one click → 2 windows, same order/colours; second click = nothing
+
+**Known gaps.** Sidebar context menu lacks "Revive Claude Session" and "Rename Tab" (those
+helpers are private in TerminalWindow.swift). Titles refresh on a 1.5 s timer.
 
 ## 2026-09-07 — Claude sessions: revive a tab, and browse them all
 

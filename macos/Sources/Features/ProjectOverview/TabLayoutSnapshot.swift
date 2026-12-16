@@ -34,6 +34,8 @@ struct TabLayoutModel: Codable, Equatable {
         /// `TerminalTabColor.rawValue` of the colour he gave the tab; `nil` = none.
         var color: Int?
         var lastSeenOpen: Date
+        /// The launch it was last seen open in (`ClaudeTabSnapshotModel.launch`). `nil` = unknown.
+        var launch: Int? = nil
     }
 
     /// A window from last week he never brought back stops being offered.
@@ -47,7 +49,9 @@ struct TabLayoutModel: Codable, Equatable {
     /// - `seenThisLaunch`: tab keys this process has itself seen open. Only those can be judged
     ///   "closed" — right after a power cut nothing is open yet, and that must not read as "he
     ///   closed every tab".
-    mutating func update(live: [Tab], seenThisLaunch: Set<String>, now: Date) {
+    /// - `launch`: this launch's number. A tab last open two or more launches ago is not one of his
+    ///   last tabs any more: he already had a whole launch to bring it back.
+    mutating func update(live: [Tab], seenThisLaunch: Set<String>, launch: Int? = nil, now: Date) {
         let liveByKey = Dictionary(live.map { ($0.tabKey, $0) }, uniquingKeysWith: { a, _ in a })
 
         // Old window name → the name that window has now, learned from its tabs that are open.
@@ -58,9 +62,11 @@ struct TabLayoutModel: Codable, Equatable {
         }
 
         var result = live
+        if let launch { for index in result.indices { result[index].launch = launch } }
         for var tab in tabs where liveByKey[tab.tabKey] == nil {
             if seenThisLaunch.contains(tab.tabKey) { continue }          // closed by him, this launch
             if now.timeIntervalSince(tab.lastSeenOpen) > Self.maxAge { continue }
+            if let current = launch, let seen = tab.launch, seen < current - 1 { continue }
             if let name = renamed[tab.windowID] { tab.windowID = name }
             tab.order += live.count                                      // after the open ones
             result.append(tab)

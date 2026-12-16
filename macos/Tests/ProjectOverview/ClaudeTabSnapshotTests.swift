@@ -37,6 +37,35 @@ struct ClaudeTabSnapshotTests {
         #expect(ids == ["a", "b", "c"])
     }
 
+    /// 2026-12-16: one click resumed six conversations whose tabs had come back EMPTY at the
+    /// launch before, and that he had left that way for a whole day. Only what was running when the
+    /// app last went away is his "last tabs".
+    @Test func onlyWhatRanInTheLaunchThatEndedComesBack() {
+        var model = Model()
+        let open: Set<String> = ["tab:1", "tab:2"]
+        // Launch 1: a and b both run.
+        model.update(live: [Self.live("a", tab: "1"), Self.live("b", tab: "2")], openTabKeys: open,
+                     seenThisLaunch: ["a", "b"], launch: 1, now: Self.t0)
+        // Launch 2: both tabs come back empty; he resumes only a, and b is left offered all day.
+        let day = Self.t0.addingTimeInterval(3600)
+        model.update(live: [], openTabKeys: open, seenThisLaunch: [], launch: 2, now: day)
+        #expect(model.toRestore(running: [], now: day).map(\.sessionID) == ["a", "b"])
+        model.update(live: [Self.live("a", tab: "1")], openTabKeys: open,
+                     seenThisLaunch: ["a"], launch: 2, now: day)
+        // Launch 3: only a ran last time, so only a is offered.
+        let next = day.addingTimeInterval(3600)
+        model.update(live: [], openTabKeys: open, seenThisLaunch: [], launch: 3, now: next)
+        #expect(model.toRestore(running: [], now: next).map(\.sessionID) == ["a"])
+    }
+
+    @Test func aListWrittenBeforeLaunchesWereCountedStillOffersEverything() {
+        var model = Self.threeOpen()                  // no launch numbers at all
+        let later = Self.t0.addingTimeInterval(3600)
+        model.update(live: [], openTabKeys: ["tab:1", "tab:2", "tab:3"], seenThisLaunch: [],
+                     launch: 5, now: later)
+        #expect(model.toRestore(running: [], now: later).map(\.sessionID) == ["a", "b", "c"])
+    }
+
     @Test func aTabClosedByMistakeComesBack() {
         var model = Self.threeOpen()
         let later = Self.t0.addingTimeInterval(60)

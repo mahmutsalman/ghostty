@@ -34,6 +34,20 @@ struct TabLayoutSnapshotTests {
               lastSeenOpen: t0, closedAt: nil, windowID: window, windowFrame: nil)
     }
 
+    /// A tab that did not come back at the last launch, and that he did not bring back then
+    /// either, is not offered a second time.
+    @Test func aTabLeftBehindForAWholeLaunchIsNotOfferedAgain() {
+        var layout = Layout()
+        let live = [Self.tab("a1", window: "a1", order: 0), Self.tab("a2", window: "a1", order: 1)]
+        layout.update(live: live, seenThisLaunch: ["a1", "a2"], launch: 1, now: Self.t0)
+        // Launch 2: only a1 comes back; a2 is offered.
+        layout.update(live: [live[0]], seenThisLaunch: ["a1"], launch: 2, now: Self.t0)
+        #expect(layout.tabs.map(\.tabKey) == ["a1", "a2"])
+        // Launch 3: a2 was never brought back during launch 2, so it is gone.
+        layout.update(live: [live[0]], seenThisLaunch: ["a1"], launch: 3, now: Self.t0)
+        #expect(layout.tabs.map(\.tabKey) == ["a1"])
+    }
+
     @Test func aPowerCutBringsBackThreeWindowsNotOne() {
         // New launch, nothing restored natively: every remembered tab is waiting.
         var layout = Self.threeWindows()

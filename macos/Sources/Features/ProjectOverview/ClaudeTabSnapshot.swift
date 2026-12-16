@@ -44,6 +44,9 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         /// a list written before windows were recorded still decodes, and restores as before.
         var windowID: String? = nil
         var windowFrame: String? = nil
+        /// The launch (see `launch`) in which `claude` was last seen running in it. `nil` = written
+        /// before launches were counted.
+        var ranInLaunch: Int? = nil
     }
 
     /// What one tab is running right now.
@@ -62,6 +65,8 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
     static let maxAge: TimeInterval = 7 * 24 * 3600
 
     var tabs: [Tab] = []
+    /// Which launch of the app last wrote this list. Each launch is the one before it plus one.
+    var launch: Int? = nil
 
     /// Fold in what is open now.
     ///
@@ -74,7 +79,7 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
     ///   restored; an uncoloured one only for `closedGrace`.
     mutating func update(
         live: [Live], openTabKeys: Set<String>, seenThisLaunch: Set<String>,
-        colored: Set<String> = [], now: Date
+        colored: Set<String> = [], launch: Int? = nil, now: Date
     ) {
         let liveIDs = Set(live.map(\.sessionID))
         let liveTabKeys = Set(live.map(\.tabKey))
@@ -84,7 +89,7 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
             result.append(Tab(
                 sessionID: item.sessionID, tabKey: item.tabKey, cwd: item.cwd, title: item.title,
                 order: index, lastSeenOpen: now, closedAt: nil,
-                windowID: item.windowID, windowFrame: item.windowFrame))
+                windowID: item.windowID, windowFrame: item.windowFrame, ranInLaunch: launch))
         }
 
         for var tab in tabs where !liveIDs.contains(tab.sessionID) {
@@ -100,11 +105,19 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
             }
 
             if Self.isForgotten(tab, colored: colored, now: now) { continue }
+            // 🔴 2026-12-16: "Bring My Last Tabs" means what was RUNNING when the app last went away.
+            // A tab that was only offered through a whole launch and never taken (its tab came back
+            // empty and he left it) is not his last tab. Without this, every restart carried it
+            // forward again and one click resumed six conversations he had walked away from.
+            if tab.closedAt == nil, let current = launch, let ran = tab.ranInLaunch, ran < current - 1 {
+                continue
+            }
             tab.order += live.count                // after the live ones, in their old order
             result.append(tab)
         }
 
         tabs = result.sorted { $0.order < $1.order }
+        if let launch { self.launch = launch }
     }
 
     /// One restored tab and the last conversation the app recorded for it.
@@ -253,7 +266,11 @@ final class ClaudeTabSnapshot {
         needsSeed = !FileManager.default.fileExists(atPath: Self.url.path)
         load()
         loadLayout()
+        thisLaunch = (model.launch ?? 0) + 1
     }
+
+    /// This process's launch number: one more than whichever launch last wrote the list.
+    private var thisLaunch = 1
 
     func start() {
         // We are up, so whatever restart left the marker is over.
@@ -300,6 +317,7 @@ final class ClaudeTabSnapshot {
             openTabKeys: Set(Self.orderedTabs().map(Self.tabKey(of:))),
             seenThisLaunch: seenThisLaunch,
             colored: coloredIDs(),
+            launch: thisLaunch,
             now: Date())
         guard next != model else { return }
 
@@ -537,7 +555,7 @@ final class ClaudeTabSnapshot {
         }
         layoutSeen.formUnion(live.map(\.tabKey))
         var next = layout
-        next.update(live: live, seenThisLaunch: layoutSeen, now: now)
+        next.update(live: live, seenThisLaunch: layoutSeen, launch: thisLaunch, now: now)
         // `lastSeenOpen` moves every refresh; only write when something he would notice changed.
         let shape = { (model: TabLayoutModel) in
             model.tabs.map { "\($0.tabKey)|\($0.windowID)|\($0.order)|\($0.cwd ?? "")|\($0.color ?? 0)|\($0.windowFrame ?? "")" }

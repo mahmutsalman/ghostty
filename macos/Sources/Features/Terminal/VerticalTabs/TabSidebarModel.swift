@@ -12,7 +12,7 @@ import Combine
 ///
 /// Ghostty tabs ARE native `NSWindow` tab groups: window restoration, ⌘1–9, drag-to-reorder, the
 /// colour store and Bring My Last Tabs all hang off that. So nothing about tabs changes. The native
-/// bar is hidden (`toggleTabBar`) and this list is drawn from `tabGroup.windows` instead. Turning
+/// bar's titlebar accessory is hidden and this list is drawn from `tabGroup.windows` instead. Turning
 /// the sidebar off shows the native bar again.
 ///
 /// Every tab is its own window with its own content view, so every tab has its own sidebar; they
@@ -146,9 +146,10 @@ final class TabSidebarModel: ObservableObject {
     /// Hide the native bar while the sidebar is on; give it back when it is off.
     private func syncNativeTabBar() {
         guard let window, let group = window.tabGroup else { return }
+        for case let tab as TerminalWindow in group.windows { tab.applyNativeTabBarVisibility() }
+        // An earlier build hid the bar with `toggleTabBar`; give it back when the sidebar is off.
         guard group.selectedWindow == nil || group.selectedWindow === window else { return }
-        let wantVisible = !TabSidebar.isEnabled
-        if group.isTabBarVisible != wantVisible, group.windows.count > 1 || !wantVisible {
+        if !TabSidebar.isEnabled, !group.isTabBarVisible, group.windows.count > 1 {
             window.toggleTabBar(nil)
         }
     }

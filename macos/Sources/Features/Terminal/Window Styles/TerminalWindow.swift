@@ -267,6 +267,7 @@ class TerminalWindow: NSWindow {
         DispatchQueue.main.async { [weak self] in
             self?.updateTabColors()
             self?.updateSurfaceTint()
+            self?.applyNativeTabBarVisibility()
 
             // Custom fork (Slice 5): re-assert this tab's session-image watermark. Normally a
             // no-op — the controller memoizes on the image path — but it is what recovers the
@@ -323,6 +324,20 @@ class TerminalWindow: NSWindow {
         if isTabBar(childViewController) {
             childViewController.identifier = Self.tabBarIdentifier
             tabBarDidAppear()
+            // Custom fork: vertical tabs. Next tick, once AppKit has finished setting it up.
+            DispatchQueue.main.async { [weak self] in self?.applyNativeTabBarVisibility() }
+        }
+    }
+
+    /// Custom fork: while the vertical tab sidebar is on, collapse the native tab bar.
+    ///
+    /// 🔴 `toggleTabBar` is not enough: AppKit always shows the bar once a window has 2+ tabs
+    /// (2026-12-16, both bars on screen). Hiding the bar's titlebar accessory removes it and the
+    /// space it took, and leaves the tabs themselves — ⌘1–9, state restore — untouched.
+    func applyNativeTabBarVisibility() {
+        let hide = TabSidebar.isEnabled
+        for controller in titlebarAccessoryViewControllers where isTabBar(controller) && controller.isHidden != hide {
+            controller.isHidden = hide
         }
     }
 

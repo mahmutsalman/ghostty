@@ -582,6 +582,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 }
             }
         }
+
+        // Custom fork: the vertical tab list follows every add, close and reorder.
+        TabSidebar.setNeedsRefresh()
     }
 
     private func fixTabBar() {
@@ -1111,6 +1114,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         container.initialContentSize = focusedSurface?.initialSize
 
         window.contentView = container
+        // Custom fork: vertical tabs. See `TabSidebar`.
+        if let terminalWindow = window as? TerminalWindow {
+            container.installTabSidebar(for: terminalWindow)
+        }
 
         // If we have a default size, we want to apply it.
         if let defaultSize {
@@ -1280,6 +1287,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Remember our last main
         Self.lastMain = self
+
+        // Custom fork: the vertical tab list marks the selected tab.
+        TabSidebar.setNeedsRefresh()
     }
 
     // Called when the window will be encoded. We handle the data encoding here in the

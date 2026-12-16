@@ -1091,6 +1091,12 @@ class AppDelegate: NSObject,
         ClaudeTabSnapshot.shared.restoreAll()
     }
 
+    /// Custom fork: the vertical tab list on the left, ⌘⇧E. Off gives the native tab bar back.
+    /// See `TabSidebar`.
+    @IBAction func toggleVerticalTabs(_ sender: Any?) {
+        TabSidebar.isEnabled.toggle()
+    }
+
     /// Custom fork: open every starred Claude conversation, each in its own tab, resumed and past
     /// the trust prompt, ⌘⇧L. See `ClaudeFavorites`.
     @IBAction func openFavoriteClaudeSessions(_ sender: Any?) {
@@ -1399,6 +1405,10 @@ extension AppDelegate: NSMenuItemValidation {
             // Float on top items only active if the key window is a primary
             // terminal window (not quick terminal).
             return NSApp.keyWindow is TerminalWindow
+
+        case #selector(toggleVerticalTabs(_:)):
+            item.state = TabSidebar.isEnabled ? .on : .off
+            return true
 
         case #selector(restoreClaudeTabs(_:)):
             let count = ClaudeTabSnapshot.shared.restorableCount

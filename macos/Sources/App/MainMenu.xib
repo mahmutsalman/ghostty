@@ -389,6 +389,12 @@
                                     <action selector="restoreClaudeTabs:" target="bbz-4X-AYv" id="rCT-Ac-Rt2"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Vertical Tabs" keyEquivalent="E" id="vTb-Mn-Vt1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="toggleVerticalTabs:" target="bbz-4X-AYv" id="vTb-Ac-Vt2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Open Favourite Claude Sessions" keyEquivalent="L" id="oFC-Mn-Fv1">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
                                 <connections>

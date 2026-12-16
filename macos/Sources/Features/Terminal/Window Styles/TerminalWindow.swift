@@ -90,6 +90,7 @@ class TerminalWindow: NSWindow {
                 self?.updateTabColorsAcrossGroup()
                 self?.updateSurfaceTint()
             }
+            TabSidebar.setNeedsRefresh()
         }
     }
 

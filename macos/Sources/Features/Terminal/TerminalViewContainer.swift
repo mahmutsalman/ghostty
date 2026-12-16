@@ -45,22 +45,75 @@ class TerminalViewContainer: NSView {
         // with the correct idealWidth/idealHeight. Before that (when
         // @FocusedValue hasn't propagated), it returns a tiny default.
         // Fall back to initialContentSize in that case.
+        // Custom fork: the vertical tab list sits beside the terminal, so the window grows by its
+        // width instead of the terminal losing columns.
+        let sidebar: CGFloat = (sidebarHost != nil && TabSidebar.isEnabled) ? TabSidebar.width : 0
         if let initialContentSize,
            hostingSize.width < initialContentSize.width || hostingSize.height < initialContentSize.height {
-            return initialContentSize
+            return NSSize(width: initialContentSize.width + sidebar, height: initialContentSize.height)
         }
-        return hostingSize
+        return NSSize(width: hostingSize.width + sidebar, height: hostingSize.height)
     }
 
     private func setup() {
         addSubview(terminalView)
         terminalView.translatesAutoresizingMaskIntoConstraints = false
+        terminalLeading = terminalView.leadingAnchor.constraint(equalTo: leadingAnchor)
         NSLayoutConstraint.activate([
             terminalView.topAnchor.constraint(equalTo: topAnchor),
-            terminalView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            terminalLeading,
             terminalView.bottomAnchor.constraint(equalTo: bottomAnchor),
             terminalView.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+    }
+
+    // MARK: Vertical tabs (custom fork)
+
+    private var terminalLeading: NSLayoutConstraint!
+    private var sidebarHost: NSView?
+    private var sidebarWidth: NSLayoutConstraint?
+    private var sidebarModel: TabSidebarModel?
+    private var sidebarObserver: NSObjectProtocol?
+
+    /// Put the vertical tab list on the left of this tab's terminal. Terminal windows only — the
+    /// quick terminal has no tabs. See `TabSidebar`.
+    @MainActor
+    func installTabSidebar(for window: TerminalWindow) {
+        guard sidebarHost == nil else { return }
+        let model = TabSidebarModel(window: window)
+        let host = NSHostingView(rootView: TabSidebarView(model: model))
+        host.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host)
+
+        terminalLeading.isActive = false
+        let width = host.widthAnchor.constraint(equalToConstant: TabSidebar.isEnabled ? TabSidebar.width : 0)
+        terminalLeading = terminalView.leadingAnchor.constraint(equalTo: host.trailingAnchor)
+        NSLayoutConstraint.activate([
+            host.topAnchor.constraint(equalTo: topAnchor),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor),
+            host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            width,
+            terminalLeading,
+        ])
+        host.isHidden = !TabSidebar.isEnabled
+        sidebarHost = host
+        sidebarWidth = width
+        sidebarModel = model
+
+        sidebarObserver = NotificationCenter.default.addObserver(
+            forName: TabSidebar.refreshNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncSidebarVisibility() }
+        }
+    }
+
+    @MainActor
+    private func syncSidebarVisibility() {
+        guard let host = sidebarHost, let width = sidebarWidth else { return }
+        let enabled = TabSidebar.isEnabled
+        guard host.isHidden == enabled else { return }
+        host.isHidden = !enabled
+        width.constant = enabled ? TabSidebar.width : 0
     }
 
     override func viewDidMoveToWindow() {

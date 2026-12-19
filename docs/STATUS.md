@@ -210,3 +210,19 @@ Details, traps and how it was tested: `docs/handoff/2026-12-19-tab-banner-and-li
   two tabs, orange half = last three. Rules in `TabRecency` (pure), state on disk in `tab-use.json`.
 - 🔴 One `LineTouch` and one timer for the whole app (`TabLines.shared`). Per-tab state switches for ever.
 - 🔴 A test copy MUST run with `KINESIN_DATA=<scratch>` (`KinesinFiles`), or it overwrites his real tabs.
+
+## 2026-12-19 (afternoon) — Bring My Last Tabs, one after the other
+
+Why: 13 `claude` started at once, and five stayed at "Trust this folder?" for 6–8 minutes. Claude Code 2.1.35x had renamed the
+headline the auto-answer looked for ("Accessing workspace:"), and nothing said so.
+
+- **Three loops** (his design): tabs open in the background at a plain prompt → `claude --resume` is typed, ½ s apart, at most 4
+  starting (the tab he looks at goes first) → the trust question is answered. Rules: `ClaudeResumeSteps` (pure); doing:
+  `ClaudeResumeQueue`. EVERY way of resuming goes through the queue.
+- **The trust question is read by its two choices and the folder, never by its headline.** Same safety rule: only the folder the
+  conversation ran in.
+- **Nothing is stuck silently**: ⏳ waiting, ↻ starting, orange ❗ Claude asks something else, red ⚠ did not start. The last rows of the
+  screen go to `claude-open-tabs.log` ("resume:" lines): look there first when Claude Code changes a question again.
+- One conversation saved in two tabs comes back in ONE tab.
+- A test copy (`KINESIN_DATA`) reads `tab-sessions.json` from its own folder. Tested with a stand-in `claude`, and the real 2.1.353
+  trust question with its own `CLAUDE_CONFIG_DIR`.

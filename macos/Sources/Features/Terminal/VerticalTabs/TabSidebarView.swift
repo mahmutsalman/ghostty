@@ -199,6 +199,7 @@ private struct TabSidebarRowView: View {
                 HStack(spacing: 4) {
                     if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
                     if row.focused { Text("🎯").font(.system(size: 9)) }
+                    TabResumeMark(phase: row.resuming)
                     Text(row.title)
                         .font(.system(size: 12, weight: row.isSelected ? .semibold : .regular))
                         .lineLimit(1)
@@ -240,6 +241,26 @@ private struct TabSidebarRowView: View {
         .contextMenu {
             TabRowMenu(row: row, model: model)
         }
+    }
+}
+
+/// Where a tab's conversation is on its way back. Nothing is shown once it runs.
+struct TabResumeMark: View {
+    let phase: ClaudeResumeSteps.Phase?
+
+    @ViewBuilder var body: some View {
+        switch phase {
+        case nil: EmptyView()
+        case .queued: mark("hourglass", .secondary, "Waiting for its turn to come back")
+        case .typed, .started: mark("arrow.clockwise", .blue, "Its conversation is starting")
+        case .needsYou: mark("exclamationmark.circle.fill", .orange, "Claude asks something here: click the tab and answer")
+        case .failed: mark("exclamationmark.triangle.fill", .red, "Its conversation did not start: the tab shows why")
+        }
+    }
+
+    private func mark(_ symbol: String, _ color: Color, _ text: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(color)
+            .help(text).accessibilityLabel(text)
     }
 }
 

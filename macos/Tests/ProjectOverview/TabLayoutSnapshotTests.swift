@@ -154,4 +154,14 @@ struct TabLayoutSnapshotTests {
         layout.update(live: [], seenThisLaunch: [], now: Self.t0.addingTimeInterval(Layout.maxAge + 1))
         #expect(layout.tabs.isEmpty)
     }
+
+    /// 2026-12-19: one conversation was open in two tabs and came back twice, two `claude` writing one transcript.
+    @Test func aConversationInTwoTabsComesBackOnce() {
+        let layout = Self.threeWindows()
+        let plan = TabRestorePlan.make(
+            claude: [Self.claude("S1", tab: "a1", window: "a1", order: 0), Self.claude("S1", tab: "a3", window: "a1", order: 1)],
+            layout: layout.tabs.filter { $0.windowID == "a1" }, openTabKeys: [])
+        #expect(plan.flatMap { $0.items.map(\.tabKey) } == ["a1", "a2"])
+        #expect(plan.flatMap { $0.items.compactMap(\.sessionID) } == ["S1"])
+    }
 }

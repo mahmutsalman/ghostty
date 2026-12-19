@@ -36,9 +36,10 @@ final class ClaudeSessionRegistry {
 
     /// Written by the `SessionStart` hook. Not in Ghostty's own support directory on purpose —
     /// it is Claude Code's data, and the hook must be able to write it without knowing about us.
-    static let url: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent(".claude/tab-sessions.json")
+    /// A test copy (`KINESIN_DATA`) reads its own, so it never sees, or is seen by, his conversations.
+    static let url: URL = KinesinFiles.isTest
+        ? KinesinFiles.file("tab-sessions.json")
+        : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/tab-sessions.json")
 
     /// One `claude` seen on one terminal.
     struct Entry: Decodable {

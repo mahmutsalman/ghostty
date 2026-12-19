@@ -83,8 +83,9 @@ struct TabBannerView: View {
     private var bringBack: some View {
         Button { if model.restorable > 0 { model.bringLastTabs() } else { NSSound.beep() } } label: {
             HStack(spacing: 2) {
-                Image(systemName: "arrow.counterclockwise")
-                if model.restorable > 0 { Text("\(model.restorable)") }
+                if let going = model.progress { Text(going).lineLimit(1).minimumScaleFactor(0.7) }
+                else { Image(systemName: "arrow.counterclockwise") }
+                if model.progress == nil, model.restorable > 0 { Text("\(model.restorable)") }
             }
             .font(.system(size: 11, weight: .semibold))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -129,6 +130,7 @@ private struct TabChipView: View {
             if row.color != .none { RoundedRectangle(cornerRadius: 1.5).fill(tint).frame(width: 3, height: 14) }
             if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
             if row.focused { Text("🎯").font(.system(size: 8)) }
+            TabResumeMark(phase: row.resuming)
             Text(row.title)
                 .font(.system(size: 11.5, weight: row.isSelected ? .semibold : .regular))
                 .lineLimit(1)

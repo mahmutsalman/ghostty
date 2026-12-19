@@ -8,6 +8,8 @@ import Foundation
 enum KinesinFiles {
     static let folder: URL = folder(environment: ProcessInfo.processInfo.environment)
 
+    static let isTest = ProcessInfo.processInfo.environment["KINESIN_DATA"]?.hasPrefix("/") == true
+
     static func folder(environment: [String: String]) -> URL {
         if let path = environment["KINESIN_DATA"], path.hasPrefix("/") {
             return URL(fileURLWithPath: path, isDirectory: true)

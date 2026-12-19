@@ -411,7 +411,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     static func newTab(
         _ ghostty: Ghostty.App,
         from parent: NSWindow? = nil,
-        withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil
+        withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil,
+        inBackground: Bool = false
     ) -> TerminalController? {
         // Making sure that we're dealing with a TerminalController. If not,
         // then we just create a new window.
@@ -476,7 +477,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // We're dispatching this async because otherwise the lastCascadePoint doesn't
         // take effect. Our best theory is there is some next-event-loop-tick logic
         // that Cocoa is doing that we need to be after.
-        controller.scheduleInitialPresentation {
+        // Custom fork: "Bring My Last Tabs" opens many. Showing each one was half of the work, and flickered.
+        if !inBackground { controller.scheduleInitialPresentation {
             // Only cascade if we aren't fullscreen and are alone in the tab group.
             if !window.styleMask.contains(.fullScreen) &&
                 window.tabGroup?.windows.count ?? 1 == 1 {
@@ -492,7 +494,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // We also activate our app so that it becomes front. This may be
             // necessary for the dock menu.
             NSApp.activate(ignoringOtherApps: true)
-        }
+        } }
 
         // It takes an event loop cycle until the macOS tabGroup state becomes
         // consistent which causes our tab labeling to be off when the "+" button

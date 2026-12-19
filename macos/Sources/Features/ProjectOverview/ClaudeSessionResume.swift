@@ -25,6 +25,9 @@ enum ClaudeSessionResume {
         /// to put a conversation back into the window it came from.
         case tabAfter(TerminalWindow)
 
+        /// The same, without coming to the front: one of many.
+        case tabBehind(TerminalWindow)
+
         /// Just the command, on the clipboard. Also the fallback for every failure below —
         /// whatever else goes wrong, he ends up holding the thing he asked for.
         case clipboard
@@ -62,23 +65,22 @@ enum ClaudeSessionResume {
             return nil
         }
 
-        switch target {
-        case .clipboard:
-            return nil
-
-        case .tab(let window):
-            guard sendToTab(command, in: window) else { return nil }
-            restoreColor(of: sessionID, on: window)
-            answerTrust(in: window, folder: workingDirectory, sessionID: sessionID)
-            return window
-
-        case .newTab, .newWindow, .tabAfter:
-            guard let window = launch(command, directory: workingDirectory, target: target)
-            else { return nil }
-            restoreColor(of: sessionID, on: window)
-            answerTrust(in: window, folder: workingDirectory, sessionID: sessionID)
+        // Already on its way in some tab: show that one, never start it twice.
+        if let window = ClaudeResumeQueue.shared.window(bringing: sessionID) {
+            window.makeKeyAndOrderFront(nil)
             return window
         }
+
+        let opened: TerminalWindow?
+        switch target {
+        case .clipboard: return nil
+        case .tab(let window): opened = idleTab(window)
+        case .newTab, .newWindow, .tabAfter, .tabBehind: opened = launch(command, directory: workingDirectory, target: target)
+        }
+        guard let window = opened else { return nil }
+        restoreColor(of: sessionID, on: window)
+        ClaudeResumeQueue.shared.add(window, id: sessionID, command: command, folder: workingDirectory)
+        return window
     }
 
     /// Convenience for the window, which has the whole summary in hand.
@@ -110,7 +112,6 @@ enum ClaudeSessionResume {
 
             var config = Ghostty.SurfaceConfiguration()
             config.workingDirectory = existingDirectory(summary.resumeDirectory)
-            config.initialInput = command + "\n"
 
             let controller: TerminalController?
             if let window {
@@ -127,7 +128,7 @@ enum ClaudeSessionResume {
             if window == nil { window = controller.window }
             if let tab = controller.window as? TerminalWindow {
                 restoreColor(of: summary.id, on: tab)
-                answerTrust(in: tab, folder: summary.resumeDirectory, sessionID: summary.id)
+                ClaudeResumeQueue.shared.add(tab, id: summary.id, command: command, folder: summary.resumeDirectory)
             }
             opened += 1
         }
@@ -139,22 +140,21 @@ enum ClaudeSessionResume {
 
     // MARK: - Targets
 
-    /// Open a tab (or window) that is already running the command.
+    /// Open a tab (or window) at a plain prompt; `ClaudeResumeQueue` types the command when its turn comes.
     ///
-    /// 🔴 `initialInput`, not `command`. `command` replaces the login shell, so `claude` would run
-    /// without the PATH his `.zprofile` sets — the same reason `NewTerminalIntent` and the
-    /// open-a-file path both use `initialInput`. And unlike typing into an existing surface there
-    /// is no race: the core writes this to the pty as the subprocess starts.
+    /// 🔴 Never as the surface's `command`: that replaces the login shell, so `claude` would run without the PATH his
+    /// `.zprofile` sets. `command` is only here for the clipboard, when no tab could be opened.
     @MainActor
     private static func launch(_ command: String, directory: String?, target: Target) -> TerminalWindow? {
         guard let ghostty = (NSApp.delegate as? AppDelegate)?.ghostty else { return nil }
 
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = existingDirectory(directory)
-        config.initialInput = command + "\n"
 
         var parent = TerminalController.preferredParent?.window
+        var behind = false
         if case .tabAfter(let window) = target { parent = window }
+        if case .tabBehind(let window) = target { parent = window; behind = true }
         let controller: TerminalController?
         if target.isNewWindow {
             controller = TerminalController.newWindow(
@@ -162,7 +162,7 @@ enum ClaudeSessionResume {
         } else {
             // With no parent this falls through to `newWindow` on its own, so "no terminal window
             // is open" needs no special case here.
-            controller = TerminalController.newTab(ghostty, from: parent, withBaseConfig: config)
+            controller = TerminalController.newTab(ghostty, from: parent, withBaseConfig: config, inBackground: behind)
         }
 
         guard let controller else {
@@ -172,6 +172,7 @@ enum ClaudeSessionResume {
             return nil
         }
 
+        if behind { return controller.window as? TerminalWindow }
         controller.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         return controller.window as? TerminalWindow
@@ -187,7 +188,7 @@ enum ClaudeSessionResume {
         config.workingDirectory = existingDirectory(directory)
         let controller: TerminalController?
         if let parent {
-            controller = TerminalController.newTab(ghostty, from: parent, withBaseConfig: config)
+            controller = TerminalController.newTab(ghostty, from: parent, withBaseConfig: config, inBackground: true)
         } else {
             controller = TerminalController.newWindow(
                 ghostty, withBaseConfig: config,
@@ -196,39 +197,18 @@ enum ClaudeSessionResume {
         return controller?.window as? TerminalWindow
     }
 
-    /// Type the command into a tab that already exists.
-    ///
-    /// ⚠️ This is the one path that can land somewhere unintended: nothing in the app can ask a
-    /// surface what program is in the foreground, so if the tab is sitting in an editor this
-    /// becomes text in a buffer. It is why `.newTab` is the default and this is opt-in.
+    /// A tab that already exists, shown, or `nil` when a `claude` is live in it: the command would become a prompt.
     @MainActor
-    private static func sendToTab(_ command: String, in window: TerminalWindow) -> Bool {
-        // Resuming into a tab that is already having the conversation would type the command in as
-        // a prompt. The registry is the only thing that knows, so ask it.
+    private static func idleTab(_ window: TerminalWindow) -> TerminalWindow? {
         guard !ClaudeSessionRegistry.shared.hasRunningClaude(in: window) else {
             NSSound.beep()
-            return false
+            return nil
         }
-        guard let controller = window.windowController as? BaseTerminalController,
-              let surface = controller.focusedSurface ?? Array(controller.surfaceTree).first,
-              let model = surface.surfaceModel
-        else { return false }
-
-        // Show the tab, or the command runs somewhere he cannot see.
         window.makeKeyAndOrderFront(nil)
-        model.sendText(command + "\r")
-        return true
+        return window
     }
 
     // MARK: - Helpers
-
-    /// Claude Code never saves trust for the home folder, so a resumed conversation stops at
-    /// "Do you trust this folder?". Answer it — for the folder this conversation already ran in, and
-    /// nothing else. See `ClaudeTrustAutoAnswer` for the rules that make that safe.
-    @MainActor
-    private static func answerTrust(in window: TerminalWindow, folder: String?, sessionID: String) {
-        ClaudeTrustAutoAnswer.watch(window, folder: folder, label: String(sessionID.prefix(8)))
-    }
 
     /// Custom fork (Slice 9): the conversation comes back in the colour it was last given, so an
     /// important session still looks important after the restart. A session with no colour leaves

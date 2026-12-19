@@ -77,6 +77,8 @@ struct TabSidebarRow: Equatable, Identifiable {
     var focused: Bool = false
     /// When he starred it (⭐), else nil.
     var starred: Date? = nil
+    /// Its conversation is on its way back, or could not come back by itself. `nil` = nothing to say.
+    var resuming: ClaudeResumeSteps.Phase? = nil
 }
 
 enum TabSidebarFocus {
@@ -119,6 +121,8 @@ final class TabSidebarModel: ObservableObject {
     /// The same tabs for the banner: ⭐ first, then by colour, then plain.
     @Published private(set) var chips: [TabSidebarRow] = []
     @Published private(set) var restorable: Int = 0
+    /// "7/13" while conversations are coming back.
+    @Published private(set) var progress: String?
     /// 🎯 tabs hidden by Focus right now, and how many are in the focus list (for the switch's label)
     @Published private(set) var hiddenByFocus: Int = 0
     @Published private(set) var focusCount: Int = 0
@@ -182,7 +186,8 @@ final class TabSidebarModel: ObservableObject {
                 index: index,
                 note: store.descriptions[key],
                 focused: store.focus.contains(key),
-                starred: TabUseStore.shared.starredAt(key))
+                starred: TabUseStore.shared.starredAt(key),
+                resuming: ClaudeResumeQueue.shared.phase(of: tab))
         }
         let rows = TabSidebarFocus.visibleRows(all, focusOn: store.focusOn)
         if all.count - rows.count != hiddenByFocus { hiddenByFocus = all.count - rows.count }
@@ -199,6 +204,8 @@ final class TabSidebarModel: ObservableObject {
             if resized { onCountChange() }
         }
 
+        let going = ClaudeResumeQueue.shared.progress
+        if going != progress { progress = going }
         let count = ClaudeTabSnapshot.shared.restorableCount
         if count != restorable { restorable = count }
         let tooltip = count == 0 ? "" : ClaudeTabSnapshot.shared.restorableTitles.joined(separator: "\n")
@@ -261,6 +268,9 @@ final class TabSidebarModel: ObservableObject {
         // His own name for the conversation in this tab (Rename…, shared with ⌘⇧C) wins over Claude's title.
         if let id = ClaudeSessionRegistry.shared.runningEntry(in: window)?.sessionID,
            let name = ClaudeSessionNames.shared.name(id) { return name }
+        // Still on its way: the name he knows, not "claude --resume 3a25…".
+        if let id = ClaudeResumeQueue.shared.conversation(for: window),
+           let name = ClaudeSessionNames.shared.name(id) ?? ClaudeTabSnapshot.shared.savedTitle(id) { return name }
         let controller = window.windowController as? BaseTerminalController
         let title = (controller?.titleOverride ?? window.title).trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty ? "Terminal" : title

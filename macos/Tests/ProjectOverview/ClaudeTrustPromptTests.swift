@@ -60,4 +60,42 @@ struct ClaudeTrustPromptTests {
         let wrapped = Self.screen(folder: "/Users/mahmutsalman/Documents/MyCodingProjects/\n Projects/MemoDeck")
         #expect(Prompt.parse(wrapped)?.folder == "/Users/mahmutsalman/Documents/MyCodingProjects/Projects/MemoDeck")
     }
+
+    // MARK: - Claude Code 2.1.353: other words, same two choices (copied from the real screen, 2026-12-19)
+
+    static func newScreen(folder: String = "/Users/mahmutsalman", selected: String = "No") -> String {
+        """
+        ──────────────────────────────────────────────
+         Trust this folder?
+
+         \(folder)
+
+         This is your home folder, so Yes lasts for this session only.
+         Files here can run code without asking. Learn more
+
+         \(selected == "No" ? "❯" : " ") No, exit
+         \(selected == "Yes" ? "❯" : " ") Yes, I trust this folder
+
+         enter to confirm · esc to cancel
+
+
+        """
+    }
+
+    @Test func theNewWordingIsAnsweredToo() {
+        #expect(Prompt.next(screen: Self.newScreen(), expectedFolder: "/Users/mahmutsalman") == .pressDown)
+        #expect(Prompt.next(screen: Self.newScreen(selected: "Yes"), expectedFolder: "/Users/mahmutsalman") == .pressEnter)
+        guard case .leaveAlone = Prompt.next(screen: Self.newScreen(folder: "/tmp/evil"), expectedFolder: "/Users/mahmutsalman")
+        else { Issue.record("answered for another folder"); return }
+    }
+
+    @Test func theNextWordingWillBeAnsweredToo() {
+        let other = Self.newScreen().replacingOccurrences(of: "Trust this folder?", with: "Is this yours?")
+        #expect(Prompt.next(screen: other, expectedFolder: "/Users/mahmutsalman") == .pressDown)
+    }
+
+    @Test func thePromptQuotedInAConversationIsLeftAlone() {
+        let chat = Self.newScreen(selected: "Yes") + "\n⏺ That is the question it shows.\n\n❯ \n  auto mode on\n"
+        #expect(Prompt.next(screen: chat, expectedFolder: "/Users/mahmutsalman") == .wait)
+    }
 }

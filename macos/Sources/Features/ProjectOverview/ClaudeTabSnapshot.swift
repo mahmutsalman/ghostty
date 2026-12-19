@@ -336,9 +336,12 @@ final class ClaudeTabSnapshot {
         return layout.tabs.count
     }
 
+    /// The name a conversation's tab had when last seen.
+    func savedTitle(_ id: String) -> String? { model.tabs.first { $0.sessionID == id }?.title }
+
     /// For the menu item's tooltip: what a click would bring back, by title.
     var restorableTitles: [String] {
-        plan().flatMap { window in
+        shownPlan().flatMap { window in
             window.items.map { $0.title ?? $0.sessionID.map(Self.short) ?? $0.cwd ?? "tab" }
         }
     }
@@ -375,7 +378,7 @@ final class ClaudeTabSnapshot {
 
     /// How many tabs a click would bring back, conversations and plain tabs. For the menu item.
     var restorableCount: Int {
-        plan().reduce(0) { $0 + $1.items.count }
+        shownPlan().reduce(0) { $0 + $1.items.count }
     }
 
     // MARK: - Recording
@@ -434,7 +437,9 @@ final class ClaudeTabSnapshot {
         restoredAt = restoredAt.filter { now.timeIntervalSince($0.value) < Self.restoreDebounce }
         let runningNow = ClaudeSessionRegistry.shared.runningSessionIDs()
         let colored = coloredIDs()
-        let result = model.toRestore(running: runningNow.union(restoredAt.keys), colored: colored, now: now)
+        let onTheirWay = ClaudeResumeQueue.shared.pending
+        let result = model.toRestore(
+            running: runningNow.union(restoredAt.keys).union(onTheirWay), colored: colored, now: now)
 
         // Why each saved conversation is or is not offered — the evidence the first bug lacked.
         let offered = Set(result.map(\.sessionID))
@@ -442,12 +447,26 @@ final class ClaudeTabSnapshot {
             let id = Self.short(tab.sessionID)
             if offered.contains(tab.sessionID) { return "\(id)=offer" }
             if runningNow.contains(tab.sessionID) { return "\(id)=running" }
+            if onTheirWay.contains(tab.sessionID) { return "\(id)=on-its-way" }
             if restoredAt[tab.sessionID] != nil { return "\(id)=just-clicked" }
             return "\(id)=forgotten"
         }
         traceOnChange("count", "offer \(result.count) of \(model.tabs.count): \(reasons.joined(separator: " "))")
         return result
     }
+
+    /// The same for the buttons. Every tab draws its own banner and asks at the same moment, and each answer looks up
+    /// every saved process: with 16 tabs that was most of the work of a refresh.
+    private func shownPlan() -> [TabRestorePlan.Window] {
+        if bringing { return [] }
+        if let shown, Date().timeIntervalSince(shown.at) < 0.3 { return shown.plan }
+        let fresh = plan()
+        shown = (Date(), fresh)
+        return fresh
+    }
+    private var shown: (at: Date, plan: [TabRestorePlan.Window])?
+    /// The tabs of one click are being opened right now.
+    private var bringing = false
 
     /// What a click would open, window by window.
     private func plan() -> [TabRestorePlan.Window] {
@@ -466,18 +485,34 @@ final class ClaudeTabSnapshot {
     /// - a conversation whose tab is open at an idle prompt gets typed back into that tab;
     ///   anything else opens as a new tab.
     ///
-    /// Returns how many tabs were opened or resumed.
-    @discardableResult
-    func restoreAll(separateWindows: Bool = false) -> Int {
+    /// The tabs open here, one after the other, each at a plain prompt. Their conversations start in `ClaudeResumeQueue`.
+    func restoreAll(separateWindows: Bool = false) {
+        guard !bringing else { return }
         refreshNow()
         let windows = plan()
         let total = windows.reduce(0) { $0 + $1.items.count }
         trace("restore clicked: \(total) tabs in \(windows.count) windows, \(separateWindows ? "as separate windows" : "all into one window")")
         guard total > 0 else {
             NSSound.beep()
-            return 0
+            return
         }
+        // Before anything can go wrong: these are his open tabs again, all of them. If the app dies half way, the rest
+        // is still offered next time.
+        model.markRestored(Set(windows.flatMap { $0.items.compactMap(\.sessionID) }), launch: thisLaunch, now: Date())
+        layout.markRestored(Set(windows.flatMap { $0.items.map(\.tabKey) }), launch: thisLaunch)
+        save()
+        saveLayout()
+        bringing = true
+        Task { @MainActor in
+            await open(windows, total: total, rebuildWindows: separateWindows)
+            bringing = false
+            shown = nil
+            TabSidebar.setNeedsRefresh()
+        }
+    }
 
+    private func open(_ windows: [TabRestorePlan.Window], total: Int, rebuildWindows: Bool) async {
+        let began = Date()
         let open = Self.orderedTabs()
         let byKey = Dictionary(open.map { (Self.tabKey(of: $0), $0) }, uniquingKeysWith: { a, _ in a })
         // Each open tab's window, under the name the layout uses for it now.
@@ -488,7 +523,6 @@ final class ClaudeTabSnapshot {
         // 🔴 2026-12-16, his rule: ONE window unless he asks for more. A click once opened four
         // windows. Tabs whose own window is open still go home; everything else goes into one
         // window — the one in front. Separate windows only from "Bring Back as N Windows".
-        let rebuildWindows = separateWindows
         // The empty window Ghostty opens on launch: closed once the real tabs are back.
         let starter = Self.untouchedStarterTab(open, remembered: windows)
         // One-window mode: the window everything without a home goes into.
@@ -496,7 +530,7 @@ final class ClaudeTabSnapshot {
 
         var opened = 0
         var consumed = Set<String>()
-        var resumed = Set<String>()
+        var first: TerminalWindow?
         for window in windows {
             // The tab new tabs are added after. `nil` = this window has to be rebuilt.
             var last: TerminalWindow?
@@ -516,22 +550,28 @@ final class ClaudeTabSnapshot {
             trace(" window \(Self.short(window.windowID)): \(window.items.count) tabs -> \(last == nil ? "new window" : "existing window")")
 
             for item in window.items {
+                if frozen { return }                                  // he is quitting
+                // He closed the tab the next one would go after.
+                if let gone = last, !NSApp.windows.contains(gone) {
+                    last = (TerminalController.preferredParent?.window as? TerminalWindow)
+                        .map { ($0.tabGroup?.windows.last as? TerminalWindow) ?? $0 }
+                }
                 let placed: TerminalWindow?
                 var place: String
                 if let existing = byKey[item.tabKey] {
                     // Its tab is open: only a conversation can be missing from it.
                     guard let sessionID = item.sessionID else { continue }
                     let target: ClaudeSessionResume.Target =
-                        Self.isIdleShell(existing) ? .tab(existing) : .tabAfter(existing)
+                        Self.isIdleShell(existing) ? .tab(existing) : .tabBehind(existing)
                     place = Self.isIdleShell(existing) ? "its idle tab" : "tab next to it"
                     placed = ClaudeSessionResume.resumeInTab(
                         sessionID: sessionID, workingDirectory: item.cwd, in: target)
-                    if case .tabAfter = target, let placed { last = placed }
+                    if case .tabBehind = target, let placed { last = placed }
                 } else {
                     if let sessionID = item.sessionID {
                         placed = ClaudeSessionResume.resumeInTab(
                             sessionID: sessionID, workingDirectory: item.cwd,
-                            in: last.map { .tabAfter($0) } ?? .newWindow)
+                            in: last.map { .tabBehind($0) } ?? .newWindow)
                     } else {
                         placed = ClaudeSessionResume.openShell(directory: item.cwd, after: last)
                     }
@@ -560,10 +600,13 @@ final class ClaudeTabSnapshot {
                     placed.projectNoteID = id
                     SessionBackgroundController.shared.apply(to: placed, force: true)
                 }
-                if let sessionID = item.sessionID { restoredAt[sessionID] = Date(); resumed.insert(sessionID) }
+                if let sessionID = item.sessionID { restoredAt[sessionID] = Date() }
+                if first == nil { first = placed }
                 if byKey[item.tabKey] == nil { consumed.insert(item.tabKey) }
                 opened += 1
                 trace("  \(Self.label(item)) -> \(place): ok")
+                // Let the window draw the tab before the next one: the app stays alive while they come.
+                try? await Task.sleep(nanoseconds: 50_000_000)
             }
 
             if !rebuildWindows, homeless, oneWindow == nil { oneWindow = last }
@@ -581,18 +624,24 @@ final class ClaudeTabSnapshot {
 
         if let starter, opened > 0, Self.isIdleShell(starter) {
             trace(" closing the empty starting tab")
+            // The tabs opened behind it. If he is still looking at it, go to the first one.
+            if let first, first.tabGroup?.selectedWindow === starter { TabSidebar.show(first) }
             (starter.windowController as? TerminalController)?.closeTab(nil)
         }
 
-        // Before anything else can go wrong: these are his open tabs again.
-        model.markRestored(resumed, launch: thisLaunch, now: Date())
-        save()
+        // A second tab with a conversation that just came back is dropped, not offered as an empty one.
+        let now = Date()
+        let back = Set(windows.flatMap { $0.items.compactMap(\.sessionID) })
+        let placedKeys = Set(windows.flatMap { $0.items.map(\.tabKey) })
+        for tab in model.tabs where back.contains(tab.sessionID) && !placedKeys.contains(tab.tabKey) && byKey[tab.tabKey] == nil {
+            trace(" \(Self.short(tab.sessionID)) \"\(tab.title ?? "")\": its second tab stays closed, one conversation runs in one tab")
+            consumed.insert(tab.tabKey)
+        }
 
         // The old keys now live on under new tabs: never offer them again.
         layout.forget(consumed)
         saveLayout()
-        Self.logger.info("restored \(opened, privacy: .public) of \(total, privacy: .public) tabs")
-        return opened
+        trace(String(format: " %d of %d tabs open after %.1f s", opened, total, now.timeIntervalSince(began)))
     }
 
     /// "Forget Last Tabs": keep only what is open and running right now. Nothing else is offered
@@ -747,7 +796,7 @@ final class ClaudeTabSnapshot {
     /// `less`, a running build) would receive `claude --resume …` as text.
     private static let shells: Set<String> = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "nu", "login"]
 
-    private static func isIdleShell(_ window: TerminalWindow) -> Bool {
+    static func isIdleShell(_ window: TerminalWindow) -> Bool {
         guard !ClaudeSessionRegistry.shared.hasRunningClaude(in: window),
               let controller = window.windowController as? BaseTerminalController,
               let surface = controller.focusedSurface ?? Array(controller.surfaceTree).first,

@@ -77,6 +77,11 @@ struct TabLayoutModel: Codable, Equatable {
         tabs = result
     }
 
+    /// He asked for these back: they belong to this launch from now on, even if the app dies before they are all open.
+    mutating func markRestored(_ keys: Set<String>, launch: Int) {
+        for index in tabs.indices where keys.contains(tabs[index].tabKey) { tabs[index].launch = launch }
+    }
+
     /// Tabs that a restore just opened again under a new key: never offer them twice.
     mutating func forget(_ keys: Set<String>) {
         tabs.removeAll { keys.contains($0.tabKey) }
@@ -117,10 +122,14 @@ enum TabRestorePlan {
         struct Entry { var windowID: String; var frame: String?; var order: Int; var item: Item }
         var entries: [Entry] = []
         var covered = Set<String>()
+        var planned = Set<String>()
 
         for tab in claude {
             let placed = layoutByKey[tab.tabKey]
             covered.insert(tab.tabKey)
+            // 🔴 One conversation, one tab. Two tabs had the same one open (2026-12-19) and both came back with it: two
+            // `claude` writing into one transcript.
+            guard planned.insert(tab.sessionID).inserted else { continue }
             // A tab he CLOSED comes back into the window in front, never as a window of its own:
             // closing a whole window is a decision, not something a power cut did (2026-12-16).
             let closed = tab.closedAt != nil

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Custom fork: after Restore Claude Tabs, answer Claude Code's "Do you trust this folder?" prompt
+/// Custom fork: after resuming a conversation, answer Claude Code's "Do you trust this folder?" prompt
 /// in each restored tab, so a restore is really one click.
 ///
 /// ## Why it asks every time
@@ -12,7 +12,7 @@ import AppKit
 ///
 /// ## What makes answering it safe
 ///
-/// - Only tabs Restore itself just opened, and only for `watchWindow` seconds.
+/// - Only tabs `ClaudeResumeQueue` just started a conversation in, and only until that one is running.
 /// - Only when the screen shows THIS prompt for EXACTLY the folder the conversation already ran in.
 ///   A prompt for any other folder is left alone for him to answer.
 /// - ↓ is pressed only while "No, exit" is selected; ⏎ only once the screen shows
@@ -33,44 +33,41 @@ enum ClaudeTrustPrompt {
         case leaveAlone(String)
     }
 
-    static let header = "Accessing workspace:"
     static let yesLabel = "Yes, I trust this folder"
     static let noLabel = "No, exit"
 
     /// Read the trust prompt off a screen, or `nil` if the screen is not showing one.
+    ///
+    /// 🔴 Never by its headline. Claude Code 2.1.35x changed "Accessing workspace:" to "Trust this folder?", and from that day
+    /// nothing was answered: five tabs waited eight minutes (2026-12-19). What is needed to answer safely is the two choices
+    /// and the folder, so only those are read: the choices side by side at the END of the screen, the folder above them.
     static func parse(_ screen: String) -> Parsed? {
-        guard let headerRange = screen.range(of: header, options: .backwards),
-              screen.range(of: yesLabel) != nil
+        let rows = screen.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        func choice(_ row: String) -> String {
+            row.hasPrefix("❯") ? row.dropFirst().trimmingCharacters(in: .whitespaces) : row
+        }
+        guard let yes = rows.lastIndex(where: { choice($0) == yesLabel }),
+              let no = rows.lastIndex(where: { choice($0) == noLabel }),
+              abs(yes - no) <= 2,
+              rows[(max(yes, no) + 1)...].filter({ !$0.isEmpty }).count <= 2
         else { return nil }
 
-        // The folder is everything between the header and the next blank line. A long path wraps
-        // onto several rows, so the rows are joined back together.
-        let after = screen[headerRange.upperBound...]
-        var pathRows: [String] = []
-        var started = false
-        for row in after.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = row.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty {
-                if started { break } else { continue }
-            }
-            started = true
-            pathRows.append(trimmed)
-        }
-        guard !pathRows.isEmpty else { return nil }
+        // The folder is a paragraph that starts with "/". A long path wraps onto several rows: join them.
+        let above = rows[..<min(yes, no)]
+        guard let start = above.indices.last(where: { i in
+            above[i].hasPrefix("/") && (i == 0 || above[i - 1].isEmpty)
+        }) else { return nil }
+        let folder = above[start...].prefix { !$0.isEmpty }.joined()
 
-        var selection = Selection.unknown
-        for row in after.split(separator: "\n") where row.contains("❯") {
-            if row.contains(yesLabel) { selection = .yes }
-            else if row.contains(noLabel) { selection = .no }
-        }
-        return Parsed(folder: pathRows.joined(), selection: selection)
+        let onYes = rows[yes].hasPrefix("❯"), onNo = rows[no].hasPrefix("❯")
+        return Parsed(folder: folder, selection: onYes == onNo ? .unknown : onYes ? .yes : .no)
     }
 
     /// The one decision per look at the screen.
     static func next(screen: String, expectedFolder: String) -> Step {
         guard let prompt = parse(screen) else { return .wait }
-        let want = (expectedFolder as NSString).standardizingPath
-        let have = (prompt.folder as NSString).standardizingPath
+        let want = URL(fileURLWithPath: expectedFolder).resolvingSymlinksInPath().path
+        let have = URL(fileURLWithPath: prompt.folder).resolvingSymlinksInPath().path
         guard have == want else { return .leaveAlone("prompt is for \(have), conversation ran in \(want)") }
         switch prompt.selection {
         case .yes: return .pressEnter
@@ -82,10 +79,10 @@ enum ClaudeTrustPrompt {
 
 @MainActor
 final class ClaudeTrustAutoAnswer {
-    static let watchWindow: TimeInterval = 45
+    static let watchWindow: TimeInterval = 180
     /// Ghostty caches a surface's text for 500 ms; acting again before the screen has caught up
     /// would act on a stale picture (a second ↓ would wrap round to "No").
-    private static let settle: TimeInterval = 1.2
+    private static let settle: TimeInterval = 0.8
     private static let maxDowns = 2
 
     private weak var window: TerminalWindow?
@@ -134,9 +131,10 @@ final class ClaudeTrustAutoAnswer {
         else { return stop("tab went away") }
 
         let now = Date()
-        if now > deadline {
-            return stop(answered ? "answered" : "no trust prompt appeared")
+        if ClaudeSessionRegistry.shared.hasRunningClaude(in: window) {
+            return stop(answered ? "trusted \(folder)" : nil)       // the conversation is there: nothing left to answer
         }
+        if now > deadline { return stop("gave up waiting for a trust prompt") }
         guard now.timeIntervalSince(lastKey) >= Self.settle else { return }
 
         let screen = view.cachedVisibleContents.get()

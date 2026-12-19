@@ -569,7 +569,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         tabListenForFrame = window?.tabbedWindows?.count ?? 0 > 1
 
         if let windows = window?.tabbedWindows as? [TerminalWindow] {
-            for (tab, window) in zip(1..., windows) {
+            for (tab, window) in zip(1..., TabOrderStore.shared.arranged(windows)) {
                 // We need to clear any windows beyond this because they have had
                 // a keyEquivalent set previously.
                 guard tab <= 9 else {
@@ -1490,6 +1490,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         guard tabbedWindows.count > 0 else { return }
         guard let selectedIndex = tabbedWindows.firstIndex(where: { $0 == selectedWindow }) else { return }
 
+        // Custom fork: with his own order, move it in that order. The windows stay where they are.
+        if TabOrderStore.shared.isOn, let mine = window as? TerminalWindow {
+            var tabs = TabOrderStore.shared.arranged(tabbedWindows.compactMap { $0 as? TerminalWindow })
+            guard let from = tabs.firstIndex(of: mine) else { return }
+            tabs.remove(at: from)
+            tabs.insert(mine, at: min(tabs.count, max(0, from + action.amount)))
+            TabOrderStore.shared.place(tabs)
+            return
+        }
+
         // Determine the final index we want to insert our tab
         let finalIndex: Int
         if action.amount < 0 {
@@ -1548,7 +1558,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         guard let windowController = window.windowController else { return }
         guard let tabGroup = windowController.window?.tabGroup else { return }
-        let tabbedWindows = tabGroup.windows
+        // Custom fork: ⌘1–9 and next/previous follow the order he sees.
+        let tabbedWindows: [NSWindow] = TabOrderStore.shared.isOn
+            ? TabOrderStore.shared.arranged(tabGroup.windows.compactMap { $0 as? TerminalWindow }) : tabGroup.windows
 
         // This will be the index we want to actual go to
         let finalIndex: Int

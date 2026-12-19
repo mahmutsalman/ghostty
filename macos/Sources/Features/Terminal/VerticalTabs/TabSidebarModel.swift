@@ -193,11 +193,13 @@ final class TabSidebarModel: ObservableObject {
         if all.count - rows.count != hiddenByFocus { hiddenByFocus = all.count - rows.count }
         let fc = all.filter(\.focused).count
         if fc != focusCount { focusCount = fc }
-        let next = TabSidebarGrouping.sections(rows)
-        if next != sections { sections = next }
+        // His own order: one list, as he put it. Grouping by colour would move his tabs again.
         let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let mine = TabOrderStore.shared.isOn ? TabOrderStore.shared.arranged(group).compactMap { byID[ObjectIdentifier($0)] } : nil
+        let next = mine.map { [TabSidebarSection(color: .none, rows: $0)] } ?? TabSidebarGrouping.sections(rows)
+        if next != sections { sections = next }
         let order = TabBannerLayout.order(rows.map { (id: $0.id, starred: $0.starred, color: $0.color.rawValue, index: $0.index) })
-        let nextChips = order.compactMap { byID[$0] }
+        let nextChips = mine ?? order.compactMap { byID[$0] }
         if nextChips != chips {
             let resized = nextChips.count != chips.count
             chips = nextChips
@@ -214,6 +216,20 @@ final class TabSidebarModel: ObservableObject {
         if saved != autosaveLine { autosaveLine = saved }
 
         syncNativeTabBar()
+    }
+
+    /// ⭐, then colours, then plain: the order of the banner until he drags a tab.
+    static func automatic(_ group: [TerminalWindow]) -> [TerminalWindow] {
+        TabBannerLayout.order(group.enumerated().map { index, tab in
+            (id: ObjectIdentifier(tab), starred: TabUseStore.shared.starredAt(TabUseStore.shared.currentKey(of: tab)),
+             color: tab.tabColor.rawValue, index: index)
+        }).compactMap { id in group.first { ObjectIdentifier($0) == id } }
+    }
+
+    /// He dropped a tab: the ones he sees are now in this order.
+    func place(_ ids: [ObjectIdentifier]) {
+        TabOrderStore.shared.place(ids.compactMap { windowsByID[$0] })
+        refresh()
     }
 
     /// Hide the native bar while the sidebar is on; give it back when it is off.

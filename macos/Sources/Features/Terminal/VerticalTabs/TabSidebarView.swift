@@ -301,6 +301,7 @@ struct TabRowMenu: View {
         // 🎨 the colours themselves: an AppKit palette (SwiftUI menus strip icon colours, 12-16)
         Button("Tab Colour…") { model.showColorPalette(row.id) }
         Button("Move Tab to New Window") { model.moveToNewWindow(row.id) }
+        TabOrderMenu()
         Divider()
         Button("Close Tab") { model.close(row.id) }
     }
@@ -324,11 +325,22 @@ struct BringLastTabsMenu: View {
     }
 }
 
+/// His own order (dragged) or the automatic one. Choosing one never forgets the other.
+struct TabOrderMenu: View {
+    @ViewBuilder var body: some View {
+        let mine = TabOrderStore.shared.order.manual
+        Button((mine ? "" : "✓ ") + "Sort: ⭐, Then Colours") { TabOrderStore.shared.setManual(false) }
+        Button((mine ? "✓ " : "") + "Sort: My Own Order (Drag Tabs)") { TabOrderStore.shared.setManual(true) }
+    }
+}
+
 /// Where the tabs are listed: right-click on an empty place of the banner or on its ＋.
 struct TabStyleMenu: View {
     @ViewBuilder var body: some View {
         Button("Tabs at the Top") { TabSidebar.style = .banner }
         Button("Tabs on the Left (⌘⇧E)") { TabSidebar.style = .sidebar }
         Button("Ghostty's Own Tab Bar") { TabSidebar.style = .native }
+        Divider()
+        TabOrderMenu()
     }
 }

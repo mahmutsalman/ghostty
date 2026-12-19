@@ -6,6 +6,10 @@ import SwiftUI
 struct TabBannerView: View {
     @ObservedObject var model: TabSidebarModel
 
+    /// The tab he is dragging: where he took hold of it, where the mouse is, and the place it would get.
+    private struct Drag { var id: ObjectIdentifier; var grab: CGSize; var mouse: CGPoint; var place: Int }
+    @State private var drag: Drag?
+
     private static let leading: CGFloat = 72, trailing: CGFloat = 36
     /// What is left for the tabs beside the buttons.
     static func room(in width: CGFloat) -> CGFloat { width - leading - trailing }
@@ -35,12 +39,20 @@ struct TabBannerView: View {
                     ScrollView(.vertical, showsIndicators: layout.rows > TabBannerLayout.visibleRows) {
                         ZStack(alignment: .topLeading) {
                             Color.clear
-                            ForEach(Array(model.chips.enumerated()), id: \.element.id) { i, row in
-                                let f = layout.frame(i)
-                                TabChipView(row: row, model: model)
+                            let places = self.places
+                            // Always in the model's order: only the places change while he drags, so no tab is rebuilt under
+                            // the mouse.
+                            ForEach(model.chips) { row in
+                                let f = layout.frame(places[row.id] ?? 0)
+                                let held = drag.flatMap { $0.id == row.id ? $0 : nil }
+                                TabChipView(row: row, model: model, held: held != nil)
                                     .frame(width: f.width, height: f.height)
                                     .id(row.id)
-                                    .offset(x: f.minX, y: f.minY)
+                                    .offset(x: held.map { $0.mouse.x - $0.grab.width } ?? f.minX,
+                                            y: held.map { $0.mouse.y - $0.grab.height } ?? f.minY)
+                                    .animation(held == nil ? .easeOut(duration: 0.14) : nil, value: places[row.id])
+                                    .zIndex(held == nil ? 0 : 1)
+                                    .gesture(dragging(row.id, layout, scroll))
                             }
                             // `.offset` does not move what scrollTo aims at, so each ROW has an anchor of its own.
                             VStack(spacing: TabBannerLayout.gap) {
@@ -51,6 +63,7 @@ struct TabBannerView: View {
                             .allowsHitTesting(false)
                         }
                         .frame(height: layout.contentHeight)
+                        .coordinateSpace(name: "tabs")
                     }
                     .scrollDisabled(layout.rows <= TabBannerLayout.visibleRows)
                     .onAppear { keepInView(scroll, layout) }
@@ -73,6 +86,45 @@ struct TabBannerView: View {
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.92).contextMenu { TabStyleMenu() })
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1) }
         .clipped()
+    }
+
+    /// Where every tab is now, the dragged one already at the place it would get.
+    private var places: [ObjectIdentifier: Int] {
+        Dictionary(shownOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private var shownOrder: [ObjectIdentifier] {
+        var ids = model.chips.map(\.id)
+        if let drag, let from = ids.firstIndex(of: drag.id) {
+            ids.remove(at: from)
+            ids.insert(drag.id, at: min(drag.place, ids.count))
+        }
+        return ids
+    }
+
+    /// Like a browser: the tab follows the mouse, the others make room, and it stays where he lets go.
+    private func dragging(_ id: ObjectIdentifier, _ layout: TabBannerLayout, _ scroll: ScrollViewProxy) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("tabs"))
+            .onChanged { value in
+                if drag?.id != id {
+                    guard let i = model.chips.firstIndex(where: { $0.id == id }) else { return }
+                    let f = layout.frame(i)
+                    drag = Drag(id: id, grab: CGSize(width: value.startLocation.x - f.minX, height: value.startLocation.y - f.minY),
+                                mouse: value.location, place: i)
+                }
+                drag?.mouse = value.location
+                let place = layout.index(at: value.location, count: model.chips.count)
+                if drag?.place != place {
+                    drag?.place = place
+                    // More than two rows: the row under the mouse comes into view.
+                    if layout.rows > TabBannerLayout.visibleRows { scroll.scrollTo("row\(place / layout.perRow)") }
+                }
+            }
+            .onEnded { _ in
+                let order = shownOrder, moved = order != model.chips.map(\.id)
+                if moved { model.place(order) }
+                drag = nil
+            }
     }
 
     private func keepInView(_ scroll: ScrollViewProxy, _ layout: TabBannerLayout) {
@@ -122,6 +174,8 @@ struct TabBannerView: View {
 private struct TabChipView: View {
     let row: TabSidebarRow
     let model: TabSidebarModel
+    /// He is dragging it.
+    var held = false
     @State private var hovering = false
 
     var body: some View {
@@ -137,7 +191,7 @@ private struct TabChipView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
-            if hovering {
+            if hovering && !held {
                 Button { model.close(row.id) } label: {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                         .frame(width: 15, height: 15)
@@ -159,6 +213,9 @@ private struct TabChipView: View {
                     : row.color == .none ? Color.primary.opacity(hovering ? 0.12 : 0.05)
                     : tint.opacity(hovering ? 0.34 : 0.20)))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(row.isSelected ? 1 : 0), lineWidth: 2))
+        // The others show through a tab that is only tinted: while it floats it needs a ground of its own.
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .windowBackgroundColor).opacity(held ? 1 : 0)))
+        .shadow(color: .black.opacity(held ? 0.5 : 0), radius: 5, y: 2)
         .contentShape(Rectangle())
         .onTapGesture { model.select(row.id) }
         .onHover { hovering = $0 }

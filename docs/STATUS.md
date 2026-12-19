@@ -88,6 +88,17 @@ mirror — merge **upstream → custom/features**, never the reverse.
 - ADR-0003 — per-tab background image via `ghostty_surface_update_config`, no Zig changes
 - ADR-0002 — active-tab colour via the ProjectTwitch file bridge
 
+## 2026-12-17 — Autosave every 5 s, and two ways a reboot lost tabs
+
+- Autosave: `ClaudeTabSnapshot` compares open tabs with the disk every 5 s (was 15) and writes real changes,
+  forced to the disk, with `<name>.previous` as fallback (`DurableFile`). Right-click on Bring My Last Tabs
+  shows "✓ Saved automatically (time)".
+- 🔴 Lost: a conversation restored by click whose `claude` never reported running was dropped at the next
+  reboot (CamReel, 16:34). Now a restore counts as open (`markRestored`).
+- 🔴 Would lose ALL: two reboots before he clicked restore. Now a launch counts only once a `claude` ran in it.
+- Tests: `TabAutosaveTests`. ⚠️ `xcodebuild test` hosts the real app, which writes the REAL tabs file; the
+  pure tests were run in a scratch Swift package instead.
+
 ## 2026-12-16 — Vertical tabs + window-aware "Bring My Last Tabs"
 
 Commits `f5b71910c` (restore) and `dcbb14abb` (sidebar). Unit-tested (32 green in

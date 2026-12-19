@@ -10,6 +10,9 @@ struct TabSidebarView: View {
             bringBackButton
                 .padding(.horizontal, 8)
                 .padding(.top, 6)
+                .padding(.bottom, 4)
+            focusSwitch
+                .padding(.horizontal, 8)
                 .padding(.bottom, 8)
 
             ScrollView(.vertical) {
@@ -41,10 +44,42 @@ struct TabSidebarView: View {
         }
     }
 
+    // MARK: - 🎯 Focus (his ask 2026-12-16)
+
+    private var focusSwitch: some View {
+        let on = model.focusOn
+        return Button { model.setFocusOn(!on) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: on ? "scope" : "circle.dashed")
+                Text(on ? "Focus ON" : "Focus")
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text(on && model.hiddenByFocus > 0 ? "\(model.hiddenByFocus) hidden" : "\(model.focusCount) 🎯")
+                    .font(.system(size: 10)).foregroundStyle(on ? Color.white.opacity(0.85) : Color.secondary)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? Color.white : Color.secondary)
+        .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color.orange.opacity(0.85) : Color.primary.opacity(0.06)))
+        .help(model.focusCount == 0
+              ? "Right-click tabs → Add to Focus, then click here: only those stay in the list"
+              : on ? "Only your 🎯 tabs are shown (\(model.hiddenByFocus) hidden, still open). Click to show all."
+                   : "Show only your \(model.focusCount) 🎯 tabs")
+        .contextMenu {
+            Button("Clear Focus List", action: model.clearFocus)
+        }
+    }
+
     // MARK: - Bring My Last Tabs
 
     private var bringBackButton: some View {
-        Button(action: model.bringLastTabs) {
+        // .disabled would also block the right-click menu, and "Save These Tabs Now" matters most when
+        // everything is open (nothing to bring back): so the click itself checks instead.
+        Button(action: { if model.restorable > 0 { model.bringLastTabs() } else { NSSound.beep() } }) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.counterclockwise")
                 Text(model.restorable == 0 ? "Bring My Last Tabs" : "Bring My Last Tabs (\(model.restorable))")
@@ -67,9 +102,11 @@ struct TabSidebarView: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(model.restorable == 0 ? Color.primary.opacity(0.06) : Color.accentColor)
         )
-        .disabled(model.restorable == 0)
-        .help(model.restorable == 0 ? "Nothing to bring back: every tab is open" : model.restorableTooltip)
+        .help(model.restorable == 0 ? "Nothing to bring back: every tab is open. Tabs save by themselves every 5 seconds." : model.restorableTooltip)
         .contextMenu {
+            Text(model.autosaveLine)
+            Button("📌 Save These Tabs Now", action: model.saveTabsNow)
+            Divider()
             Button("Bring Back Into One Window", action: model.bringLastTabs)
             let windows = ClaudeTabSnapshot.shared.restorableWindowCount
             if windows > 1 {
@@ -103,21 +140,26 @@ struct TabSidebarView: View {
             if section.color != .none {
                 Button { model.toggleCollapsed(section) } label: {
                     HStack(spacing: 6) {
-                        Circle().fill(tint).frame(width: 8, height: 8)
-                        Text("\(section.color.localizedName) · \(section.rows.count)")
-                            .font(.system(size: 11, weight: .bold))
-                            .lineLimit(1)
+                        // 12-16 his ask: no colour NAMES on the bars, the colour itself says it (name on hover)
                         Spacer(minLength: 0)
+                        if isCollapsed {
+                            Text("\(section.rows.count)")
+                                .font(.system(size: 10, weight: .bold))
+                        }
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                             .font(.system(size: 10, weight: .bold))
                     }
                     .foregroundStyle(Color.primary)
                     .padding(.horizontal, 8)
-                    .frame(minHeight: 24)
+                    .frame(minHeight: 14)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.35)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.75)))
+                .contextMenu {
+                    Button("🎯 Add This Colour to Focus") { model.focusColor(section.color) }
+                }
+                .help("\(section.color.localizedName) · \(section.rows.count) tab\(section.rows.count == 1 ? "" : "s") · click to fold")
             }
 
             if !isCollapsed {
@@ -138,6 +180,23 @@ struct TabSidebarView: View {
 }
 
 private struct TabSidebarRowView: View {
+    /// A menu item's colour bar (not a template image, so the menu keeps its colour). None = an empty outline.
+    static func swatch(_ color: TerminalTabColor, current: Bool) -> NSImage {
+        let size = NSSize(width: 34, height: 16)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let r = rect.insetBy(dx: 1.5, dy: 2)
+            let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
+            if let c = color.displayColor { c.setFill(); path.fill() }
+            else { NSColor.secondaryLabelColor.setStroke(); path.lineWidth = 1; path.stroke()
+                   let x = NSBezierPath(); x.move(to: NSPoint(x: r.minX + 4, y: r.minY + 2)); x.line(to: NSPoint(x: r.maxX - 4, y: r.maxY - 2)); x.stroke() }
+            if current { NSColor.white.setStroke(); path.lineWidth = 2.5; path.stroke() }
+            return true
+        }
+        img.isTemplate = false
+        img.accessibilityDescription = color.localizedName
+        return img
+    }
+
     let row: TabSidebarRow
     @ObservedObject var model: TabSidebarModel
     @State private var hovering = false
@@ -145,10 +204,22 @@ private struct TabSidebarRowView: View {
     var body: some View {
         let tint = Color(nsColor: row.color.displayColor ?? .clear)
         HStack(spacing: 6) {
-            Text(row.title)
-                .font(.system(size: 12, weight: row.isSelected ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    if row.focused { Text("🎯").font(.system(size: 9)) }
+                    Text(row.title)
+                        .font(.system(size: 12, weight: row.isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                if let note = row.note {
+                    Text(note)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
             Spacer(minLength: 0)
             if hovering {
                 Button { model.close(row.id) } label: {
@@ -173,13 +244,14 @@ private struct TabSidebarRowView: View {
         .contentShape(Rectangle())
         .onTapGesture { model.select(row.id) }
         .onHover { hovering = $0 }
-        .help(row.title)
+        .help(row.note.map { "\(row.title)\n\($0)" } ?? row.title)
         .contextMenu {
-            Menu("Tab Colour") {
-                ForEach(TerminalTabColor.allCases, id: \.self) { color in
-                    Button(color.localizedName) { model.setColor(color, of: row.id) }
-                }
-            }
+            Button("Rename Tab…") { model.rename(row.id) }
+            Button("Describe Tab…") { model.describe(row.id) }
+            Button(row.focused ? "Remove from Focus" : "🎯 Add to Focus") { model.toggleFocus(row.id) }
+            Divider()
+            // 🎨 the colours themselves: an AppKit palette (SwiftUI menus strip icon colours, 12-16)
+            Button("Tab Colour…") { model.showColorPalette(row.id) }
             Button("Move Tab to New Window") { model.moveToNewWindow(row.id) }
             Divider()
             Button("Close Tab") { model.close(row.id) }

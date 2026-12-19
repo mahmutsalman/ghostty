@@ -120,7 +120,39 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         }
 
         tabs = result.sorted { $0.order < $1.order }
-        if let launch { self.launch = launch }
+        // 🔴 2026-12-17: a launch counts only once a conversation has run in it (or he clicked restore,
+        // see `markRestored`). Ghostty opens by itself after a reboot; if the power goes again before
+        // he is back at the desk, that launch must not use up the one chance his tabs have.
+        if let launch, !live.isEmpty { self.launch = launch }
+    }
+
+    /// He asked for these back and their tabs opened: they are his open tabs from this moment, even if
+    /// `claude` has not reported itself running yet.
+    ///
+    /// 🔴 2026-12-17: the CamReel conversation was restored at 15:58, never reported running, and the
+    /// 16:34 reboot dropped it as "did not run last launch". Its tab came back as an empty shell.
+    mutating func markRestored(_ sessionIDs: Set<String>, launch: Int, now: Date) {
+        for index in tabs.indices where sessionIDs.contains(tabs[index].sessionID) {
+            tabs[index].ranInLaunch = launch
+            tabs[index].closedAt = nil
+            tabs[index].lastSeenOpen = now
+        }
+        if !sessionIDs.isEmpty { self.launch = launch }
+    }
+
+    /// What is worth a disk write: everything except the clock and the spinner in a Claude title.
+    var content: Self {
+        var copy = self
+        for index in copy.tabs.indices {
+            copy.tabs[index].lastSeenOpen = .distantPast
+            copy.tabs[index].title = Self.steadyTitle(copy.tabs[index].title)
+        }
+        return copy
+    }
+
+    /// "◐ rounds" and "✳ rounds" are the same title: Claude animates the first character.
+    static func steadyTitle(_ title: String?) -> String? {
+        title.map { String($0.drop { !$0.isLetter && !$0.isNumber && $0 != "~" && $0 != "/" }) }
     }
 
     /// One restored tab and the last conversation the app recorded for it.
@@ -194,6 +226,24 @@ final class ClaudeTabSnapshot {
     private var pending: DispatchWorkItem?
     private var timer: Timer?
 
+    static let autosaveInterval: TimeInterval = 5
+    /// When the open tabs were last compared with the disk and found, or made, the same.
+    private(set) var autosavedAt: Date?
+    /// What is on disk now. `nil` after a failed write, so the next autosave tries again.
+    private var written: ClaudeTabSnapshotModel?
+    private var writtenAt = Date.distantPast
+    private var layoutOnDisk = true
+    /// Nothing changed: still write now and then, so `lastSeenOpen` on disk stays roughly true.
+    private static let idleWriteInterval: TimeInterval = 10 * 60
+
+    /// For the right-click menu: is autosave really working?
+    var autosaveLine: String {
+        guard let autosavedAt else { return "⚠️ Not saved yet" }
+        let time = autosavedAt.formatted(date: .omitted, time: .shortened)
+        let late = Date().timeIntervalSince(autosavedAt) > 60
+        return late ? "⚠️ Autosave is failing (last good: \(time))" : "✓ Saved automatically (\(time))"
+    }
+
     /// 🔴 Set once the app starts quitting. Shutting down closes tabs and kills every `claude`, and
     /// recording that would turn "everything was open" into "everything was closed".
     private var frozen = false
@@ -244,7 +294,7 @@ final class ClaudeTabSnapshot {
         try? (lines.joined(separator: "\n") + "\n").write(to: Self.logURL, atomically: true, encoding: .utf8)
     }
 
-    /// The same message under the same key is written once, so the 15 s timer does not fill the log.
+    /// The same message under the same key is written once, so the 5 s timer does not fill the log.
     private func traceOnChange(_ key: String, _ line: String) {
         guard lastTraced[key] != line else { return }
         lastTraced[key] = line
@@ -256,6 +306,36 @@ final class ClaudeTabSnapshot {
     /// Conversations he gave a tab colour. Read from `ClaudeSessionColorStore`, never stored twice.
     private func coloredIDs() -> Set<String> {
         Set(model.tabs.map(\.sessionID).filter { ClaudeSessionColorStore.shared.color(for: $0) != nil })
+            .union(pinned)
+    }
+
+    // MARK: - Save These Tabs Now (his ask 2026-12-16)
+
+    /// "a button … so that the current window's tabs will be saved as last tabs … manually, just to make sure".
+    /// The list is already recorded on its own; this records it NOW and PINS every conversation open now: a
+    /// pinned one is kept like a coloured tab (never dropped 30 min after its tab closes), until the next
+    /// "Save These Tabs Now" or "Forget Last Tabs". On disk, so it survives the restart it exists for.
+    static let pinnedURL: URL = url.deletingLastPathComponent().appendingPathComponent("claude-pinned-tabs.json")
+    private(set) var pinned: Set<String> = {
+        guard let d = try? Data(contentsOf: pinnedURL), let ids = try? JSONDecoder().decode([String].self, from: d) else { return [] }
+        return Set(ids)
+    }()
+    private(set) var savedAt: Date? = (try? FileManager.default.attributesOfItem(atPath: pinnedURL.path))?[.modificationDate] as? Date
+
+    /// Returns how many tabs are now saved (conversations + plain tabs).
+    @discardableResult
+    func saveNow() -> Int {
+        refreshNow()
+        pinned = Set(Self.liveTabs().map(\.sessionID))
+        do {
+            try JSONEncoder().encode(pinned.sorted()).write(to: Self.pinnedURL, options: .atomic)
+            savedAt = Date()
+        } catch { Self.logger.error("could not save pinned tabs: \(error.localizedDescription, privacy: .public)") }
+        save()
+        saveLayout()
+        trace("save-now clicked: \(pinned.count) conversations pinned, \(layout.tabs.count) tabs in the layout")
+        TabSidebar.setNeedsRefresh()
+        return layout.tabs.count
     }
 
     /// For the menu item's tooltip: what a click would bring back, by title.
@@ -266,7 +346,7 @@ final class ClaudeTabSnapshot {
     }
 
     private init() {
-        needsSeed = !FileManager.default.fileExists(atPath: Self.url.path)
+        needsSeed = !DurableFile.exists(Self.url)
         load()
         loadLayout()
         thisLaunch = (model.launch ?? 0) + 1
@@ -278,9 +358,10 @@ final class ClaudeTabSnapshot {
     func start() {
         // We are up, so whatever restart left the marker is over.
         try? FileManager.default.removeItem(at: Self.restartMarker)
-        // Backstop for changes nothing else announces (a tab closed while another app was focused).
-        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
-            Task { @MainActor in ClaudeTabSnapshot.shared.refreshSoon() }
+        // The autosave (his ask 2026-12-17: "automatically save it in 5 seconds"). Straight to
+        // `refreshNow`: a burst of `refreshSoon` calls keeps pushing its own deadline back.
+        timer = Timer.scheduledTimer(withTimeInterval: Self.autosaveInterval, repeats: true) { _ in
+            Task { @MainActor in ClaudeTabSnapshot.shared.refreshNow() }
         }
     }
 
@@ -327,7 +408,7 @@ final class ClaudeTabSnapshot {
             colored: coloredIDs(),
             launch: thisLaunch,
             now: Date())
-        guard next != model else { return }
+        defer { if written != nil && layoutOnDisk { autosavedAt = Date() } }
 
         let before = Dictionary(model.tabs.map { ($0.sessionID, $0) }, uniquingKeysWith: { a, _ in a })
         let after = Dictionary(next.tabs.map { ($0.sessionID, $0) }, uniquingKeysWith: { a, _ in a })
@@ -341,7 +422,10 @@ final class ClaudeTabSnapshot {
             trace("dropped \(Self.short(id)) \"\(tab.title ?? "")\"")
         }
         model = next
-        save()
+        // Only a real change is worth forcing to the disk every 5 s.
+        if written?.content != next.content || Date().timeIntervalSince(writtenAt) > Self.idleWriteInterval {
+            save()
+        }
     }
 
     // MARK: - Restoring
@@ -414,6 +498,7 @@ final class ClaudeTabSnapshot {
 
         var opened = 0
         var consumed = Set<String>()
+        var resumed = Set<String>()
         for window in windows {
             // The tab new tabs are added after. `nil` = this window has to be rebuilt.
             var last: TerminalWindow?
@@ -477,7 +562,7 @@ final class ClaudeTabSnapshot {
                     placed.projectNoteID = id
                     SessionBackgroundController.shared.apply(to: placed, force: true)
                 }
-                if let sessionID = item.sessionID { restoredAt[sessionID] = Date() }
+                if let sessionID = item.sessionID { restoredAt[sessionID] = Date(); resumed.insert(sessionID) }
                 if byKey[item.tabKey] == nil { consumed.insert(item.tabKey) }
                 opened += 1
                 trace("  \(Self.label(item)) -> \(place): ok")
@@ -501,6 +586,10 @@ final class ClaudeTabSnapshot {
             (starter.windowController as? TerminalController)?.closeTab(nil)
         }
 
+        // Before anything else can go wrong: these are his open tabs again.
+        model.markRestored(resumed, launch: thisLaunch, now: Date())
+        save()
+
         // The old keys now live on under new tabs: never offer them again.
         layout.forget(consumed)
         saveLayout()
@@ -518,6 +607,7 @@ final class ClaudeTabSnapshot {
         let open = Set(Self.orderedTabs().map(Self.tabKey(of:)))
         layout.tabs.removeAll { !open.contains($0.tabKey) }
         restoredAt = [:]
+        pinned = []; try? FileManager.default.removeItem(at: Self.pinnedURL); savedAt = nil
         save()
         saveLayout()
         trace("forget clicked: kept \(model.tabs.count) running of \(before)")
@@ -623,11 +713,11 @@ final class ClaudeTabSnapshot {
         next.update(live: live, seenThisLaunch: layoutSeen, launch: thisLaunch, now: now)
         // `lastSeenOpen` moves every refresh; only write when something he would notice changed.
         let shape = { (model: TabLayoutModel) in
-            model.tabs.map { "\($0.tabKey)|\($0.windowID)|\($0.order)|\($0.cwd ?? "")|\($0.color ?? 0)|\($0.windowFrame ?? "")" }
+            model.tabs.map { "\($0.tabKey)|\($0.windowID)|\($0.order)|\($0.cwd ?? "")|\($0.color ?? 0)|\($0.windowFrame ?? "")|\(ClaudeTabSnapshotModel.steadyTitle($0.title) ?? "")" }
         }
         let changed = shape(next) != shape(layout)
         layout = next
-        if changed {
+        if changed || !layoutOnDisk {
             let windows = Set(next.tabs.map(\.windowID)).count
             traceOnChange("layout", "layout: \(next.tabs.count) tabs in \(windows) windows")
             saveLayout()
@@ -674,25 +764,21 @@ final class ClaudeTabSnapshot {
     // MARK: - Disk
 
     private func load() {
-        guard let data = try? Data(contentsOf: Self.url) else { return }
-        do {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            model = try decoder.decode(ClaudeTabSnapshotModel.self, from: data)
-        } catch {
-            Self.logger.error("claude-open-tabs.json did not decode: \(error, privacy: .public)")
-        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let found = DurableFile.read(Self.url, decode: { try decoder.decode(ClaudeTabSnapshotModel.self, from: $0) })
+        else { return }
+        model = found.value
+        if found.usedPrevious { trace("claude-open-tabs.json was missing or damaged: used the copy before it") }
     }
 
     private func loadLayout() {
-        guard let data = try? Data(contentsOf: Self.layoutURL) else { return }
-        do {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            layout = try decoder.decode(TabLayoutModel.self, from: data)
-        } catch {
-            Self.logger.error("tab-layout.json did not decode: \(error, privacy: .public)")
-        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let found = DurableFile.read(Self.layoutURL, decode: { try decoder.decode(TabLayoutModel.self, from: $0) })
+        else { return }
+        layout = found.value
+        if found.usedPrevious { trace("tab-layout.json was missing or damaged: used the copy before it") }
     }
 
     private func saveLayout() {
@@ -700,10 +786,11 @@ final class ClaudeTabSnapshot {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try FileManager.default.createDirectory(
-                at: Self.layoutURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoder.encode(layout).write(to: Self.layoutURL, options: .atomic)
+            try DurableFile.write(encoder.encode(layout), to: Self.layoutURL)
+            layoutOnDisk = true
         } catch {
+            layoutOnDisk = false
+            traceOnChange("layout-write", "🔴 could not write tab-layout.json: \(error.localizedDescription)")
             Self.logger.error("could not write tab-layout.json: \(error, privacy: .public)")
         }
     }
@@ -713,11 +800,12 @@ final class ClaudeTabSnapshot {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(model)
-            try FileManager.default.createDirectory(
-                at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: Self.url, options: .atomic)
+            try DurableFile.write(encoder.encode(model), to: Self.url)
+            written = model
+            writtenAt = Date()
         } catch {
+            written = nil
+            traceOnChange("write", "🔴 could not write claude-open-tabs.json: \(error.localizedDescription)")
             Self.logger.error("could not write claude-open-tabs.json: \(error, privacy: .public)")
         }
     }

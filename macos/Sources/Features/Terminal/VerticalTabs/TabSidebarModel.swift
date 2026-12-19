@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Combine
 
 /// Custom fork: vertical tabs, like Chrome's or Arc's sidebar.
@@ -48,6 +49,19 @@ struct TabSidebarRow: Equatable, Identifiable {
     var isSelected: Bool
     /// Position in the native tab order.
     var index: Int
+    /// His one-line description (Describe Tab…), shown dim under the title.
+    var note: String? = nil
+    /// In his Focus list (🎯).
+    var focused: Bool = false
+}
+
+enum TabSidebarFocus {
+    /// 🎯 Focus ON keeps only the focused rows. ON with nothing focused shows everything: a sidebar that
+    /// suddenly goes empty reads as "my tabs are gone". The tabs themselves are never touched.
+    static func visibleRows(_ rows: [TabSidebarRow], focusOn: Bool) -> [TabSidebarRow] {
+        guard focusOn, rows.contains(where: \.focused) else { return rows }
+        return rows.filter(\.focused)
+    }
 }
 
 /// A colour group (or the uncoloured tabs, `color == .none`).
@@ -79,7 +93,12 @@ enum TabSidebarGrouping {
 final class TabSidebarModel: ObservableObject {
     @Published private(set) var sections: [TabSidebarSection] = []
     @Published private(set) var restorable: Int = 0
+    /// 🎯 tabs hidden by Focus right now, and how many are in the focus list (for the switch's label)
+    @Published private(set) var hiddenByFocus: Int = 0
+    @Published private(set) var focusCount: Int = 0
+    var focusOn: Bool { ClaudeSessionNames.shared.focusOn }
     @Published private(set) var restorableTooltip: String = ""
+    @Published private(set) var autosaveLine: String = ""
     @Published var collapsed: Set<Int> = Set(UserDefaults.standard.array(forKey: "VerticalTabsCollapsed") as? [Int] ?? []) {
         didSet { UserDefaults.standard.set(Array(collapsed), forKey: "VerticalTabsCollapsed") }
     }
@@ -123,15 +142,23 @@ final class TabSidebarModel: ObservableObject {
         let selected = window.tabGroup?.selectedWindow ?? window
         windowsByID = Dictionary(group.map { (ObjectIdentifier($0), $0) }, uniquingKeysWith: { a, _ in a })
 
-        let rows = group.enumerated().map { index, tab in
-            TabSidebarRow(
+        let store = ClaudeSessionNames.shared
+        let all = group.enumerated().map { index, tab in
+            let key = Self.key(of: tab)
+            return TabSidebarRow(
                 id: ObjectIdentifier(tab),
                 title: Self.title(of: tab),
                 color: tab.tabColor,
                 shortcut: tab.keyEquivalent.flatMap { $0.isEmpty ? nil : $0 },
                 isSelected: tab === selected,
-                index: index)
+                index: index,
+                note: store.descriptions[key],
+                focused: store.focus.contains(key))
         }
+        let rows = TabSidebarFocus.visibleRows(all, focusOn: store.focusOn)
+        if all.count - rows.count != hiddenByFocus { hiddenByFocus = all.count - rows.count }
+        let fc = all.filter(\.focused).count
+        if fc != focusCount { focusCount = fc }
         let next = TabSidebarGrouping.sections(rows)
         if next != sections { sections = next }
 
@@ -139,6 +166,8 @@ final class TabSidebarModel: ObservableObject {
         if count != restorable { restorable = count }
         let tooltip = count == 0 ? "" : ClaudeTabSnapshot.shared.restorableTitles.joined(separator: "\n")
         if tooltip != restorableTooltip { restorableTooltip = tooltip }
+        let saved = ClaudeTabSnapshot.shared.autosaveLine
+        if saved != autosaveLine { autosaveLine = saved }
 
         syncNativeTabBar()
     }
@@ -154,7 +183,44 @@ final class TabSidebarModel: ObservableObject {
         }
     }
 
+    /// What descriptions and Focus are keyed by: the conversation (tab running claude) or the tab itself.
+    private static func key(of window: TerminalWindow) -> String {
+        ClaudeSessionRegistry.shared.runningEntry(in: window)?.sessionID ?? ClaudeTabSnapshot.tabKey(of: window)
+    }
+
+    func describe(_ id: ObjectIdentifier) {
+        guard let tab = windowsByID[id] else { return }
+        let key = Self.key(of: tab)
+        let alert = NSAlert()
+        alert.messageText = "Describe this tab in one sentence"
+        alert.informativeText = "Shown under its name in the sidebar, so same-colour tabs are easy to tell apart. Empty removes it."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        field.stringValue = ClaudeSessionNames.shared.descriptions[key] ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        ClaudeSessionNames.shared.describe(key, as: field.stringValue)
+    }
+
+    func toggleFocus(_ id: ObjectIdentifier) {
+        guard let tab = windowsByID[id] else { return }
+        ClaudeSessionNames.shared.toggleFocus(Self.key(of: tab))
+    }
+
+    /// "same colours": every tab of this colour joins the focus list.
+    func focusColor(_ color: TerminalTabColor) {
+        let keys = windowsByID.values.filter { $0.tabColor == color }.map(Self.key(of:))
+        ClaudeSessionNames.shared.setFocus(ClaudeSessionNames.shared.focus.union(keys))
+    }
+
+    func setFocusOn(_ on: Bool) { ClaudeSessionNames.shared.setFocusOn(on) }
+    func clearFocus() { ClaudeSessionNames.shared.setFocus([]) }
+
     private static func title(of window: TerminalWindow) -> String {
+        // His own name for the conversation in this tab (Rename…, shared with ⌘⇧C) wins over Claude's title.
+        if let id = ClaudeSessionRegistry.shared.runningEntry(in: window)?.sessionID,
+           let name = ClaudeSessionNames.shared.name(id) { return name }
         let controller = window.windowController as? BaseTerminalController
         let title = (controller?.titleOverride ?? window.title).trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty ? "Terminal" : title
@@ -174,10 +240,54 @@ final class TabSidebarModel: ObservableObject {
         (tab.windowController as? TerminalController)?.closeTab(nil)
     }
 
+    /// 🎨 12-16 his ask "show the colours here": a SwiftUI right-click menu strips the colour from every icon,
+    /// so "Tab Colour…" opens a real AppKit menu holding the native tab bar's own palette (TabColorMenuView:
+    /// a grid of coloured dots, the current one ticked), at the mouse.
+    func showColorPalette(_ id: ObjectIdentifier) {
+        guard let tab = windowsByID[id] else { return }
+        DispatchQueue.main.async { [weak self] in          // after the SwiftUI menu has closed
+            guard let self else { return }
+            let menu = NSMenu()
+            let item = NSMenuItem()
+            let host = NSHostingView(rootView: TabColorMenuView(selectedColor: tab.tabColor) { [weak self, weak menu] color in
+                self?.setColor(color, of: id)
+                menu?.cancelTracking()
+            })
+            host.frame.size = host.intrinsicContentSize
+            item.view = host
+            menu.addItem(item)
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
     func setColor(_ color: TerminalTabColor, of id: ObjectIdentifier) {
         guard let tab = windowsByID[id] else { return }
         tab.setUserTabColor(color)
         ClaudeSessionRegistry.shared.recordColor(for: tab)
+        TabSidebar.setNeedsRefresh()
+    }
+
+    /// Right-click → Rename Tab… (his ask 2026-12-16). A tab running `claude` gets the CONVERSATION's name (the same
+    /// name ⌘⇧C shows, saved on disk, follows the conversation into any tab after a restart). A plain tab gets
+    /// Ghostty's own tab title override; empty puts the automatic title back.
+    func rename(_ id: ObjectIdentifier) {
+        guard let tab = windowsByID[id] else { return }
+        if let entry = ClaudeSessionRegistry.shared.runningEntry(in: tab) {
+            ClaudeSessionNames.shared.promptRename(entry.sessionID, current: Self.title(of: tab))
+        } else {
+            let controller = tab.windowController as? BaseTerminalController
+            let alert = NSAlert()
+            alert.messageText = "Name this tab"
+            alert.informativeText = "Leave it empty to go back to the automatic title."
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+            field.stringValue = controller?.titleOverride ?? ""
+            alert.accessoryView = field
+            alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let clean = ClaudeSessionNames.clean(field.stringValue)
+            controller?.titleOverride = clean.isEmpty ? nil : clean
+        }
         TabSidebar.setNeedsRefresh()
     }
 
@@ -201,6 +311,14 @@ final class TabSidebarModel: ObservableObject {
     func bringLastTabsAsWindows() {
         ClaudeTabSnapshot.shared.restoreAll(separateWindows: true)
         TabSidebar.setNeedsRefresh()
+    }
+
+    func saveTabsNow() {
+        let n = ClaudeTabSnapshot.shared.saveNow()
+        let alert = NSAlert()
+        alert.messageText = "Saved \(n) tab\(n == 1 ? "" : "s") as your last tabs"
+        alert.informativeText = "If Ghostty closes or restarts, Bring My Last Tabs brings these back. Open conversations are pinned until you save again or press Forget."
+        alert.runModal()
     }
 
     func forgetLastTabs() {

@@ -187,9 +187,17 @@ struct ClaudeSessionsView: View {
                                         tabColor: viewModel.colors[session.id],
                                         onToggleCheck: { viewModel.toggleChecked(session.id) },
                                         isFavorite: viewModel.favorites.contains(session.id),
+                                        customName: viewModel.names[session.id],
                                         onToggleFavorite: { viewModel.toggleFavorite(session.id) })
                                     .id(session.id)
                                     .contextMenu {
+                                        Button("Rename…") {
+                                            ClaudeSessionNames.shared.promptRename(session.id, current: session.title)
+                                        }
+                                        if viewModel.names[session.id] != nil {
+                                            Button("Remove My Name") { ClaudeSessionNames.shared.set(session.id, to: "") }
+                                        }
+                                        Divider()
                                         Button(viewModel.favorites.contains(session.id)
                                                ? "Remove from Favourites" : "Add to Favourites") {
                                             viewModel.toggleFavorite(session.id)
@@ -245,6 +253,8 @@ struct ClaudeSessionRow: View {
     var tabColor: TerminalTabColor?
     var onToggleCheck: (() -> Void)?
     var isFavorite: Bool = false
+    /// His own name for it (right-click → Rename…); Claude's title then shows dimmed after it.
+    var customName: String?
     var onToggleFavorite: (() -> Void)?
 
     private var swatch: Color? { tabColor?.displayColor.map { Color(nsColor: $0) } }
@@ -297,9 +307,16 @@ struct ClaudeSessionRow: View {
                 if let swatch {
                     Circle().fill(swatch).frame(width: 8, height: 8)
                 }
-                Text(session.title)
+                Text(customName ?? session.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
+                    .help(customName == nil ? "Right-click → Rename… to give it your own name" : "Claude's title: \(session.title)")
+                if customName != nil {
+                    Text(session.title)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if isLive {
                     livePill
                     if let liveWhere {

@@ -111,6 +111,18 @@ struct ClaudeSessionsViewModelTests {
         #expect(ClaudeSessionsViewModel.matches(session, query: "   "))
     }
 
+    /// His own name (right-click → Rename…, 2026-12-16) is searched too, and only for that session.
+    @Test func searchFindsHisOwnName() throws {
+        let session = Self.summary(title: "vertical-tabs-sidebar", prompt: "restart", reply: "done",
+                                   directory: "/tmp", branch: "main", at: Date())
+        #expect(ClaudeSessionsViewModel.matches(session, query: "pentablet") == false)
+        #expect(ClaudeSessionsViewModel.matches(session, query: "pentablet", name: "Pentablet drawing app"))
+        let shown = ClaudeSessionsViewModel.visible([session], query: "pentablet", filter: .all, colored: [],
+                                                    names: [session.id: "Pentablet drawing app"], now: Date())
+        #expect(shown.map(\.id) == [session.id])
+        #expect(ClaudeSessionNames.clean("  two\nlines  ") == "two lines")
+    }
+
     // MARK: - Selection
 
     /// 🔴 The rows are drawn in per-day sections but navigate as one list: ↓ on the last row of

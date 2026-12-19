@@ -64,6 +64,9 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// Starred conversations. Mirrored from `ClaudeFavorites` so a star repaints the row at once.
     @Published private(set) var favorites: Set<String> = ClaudeFavorites.shared.ids
 
+    /// His own names (right-click → Rename…). Mirrored so a rename repaints the row and search finds it.
+    @Published private(set) var names: [String: String] = ClaudeSessionNames.shared.names
+
     private(set) var totalCount = 0
     private var cancellables: Set<AnyCancellable> = []
 
@@ -87,6 +90,14 @@ final class ClaudeSessionsViewModel: ObservableObject {
                     return color == .none ? nil : color
                 }
                 if self.filter != .all { self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query) }
+            }
+            .store(in: &cancellables)
+
+        ClaudeSessionNames.shared.$names
+            .sink { [weak self] names in
+                guard let self else { return }
+                self.names = names
+                if !self.query.isEmpty { self.rebuild(from: ClaudeTranscriptIndex.shared.sessions, query: self.query) }
             }
             .store(in: &cancellables)
 
@@ -146,7 +157,7 @@ final class ClaudeSessionsViewModel: ObservableObject {
         // `colors`, not the store: the store's own sink runs before its value lands.
         let matching = Self.visible(
             sessions, query: query, filter: filter ?? self.filter,
-            colored: Set(colors.keys), favorites: favorites, now: Date())
+            colored: Set(colors.keys), favorites: favorites, names: names, now: Date())
         sections = Self.group(matching, now: Date(), calendar: .current)
 
         // Keep the selection if it survived the filter, otherwise select the newest row so Return
@@ -169,10 +180,11 @@ final class ClaudeSessionsViewModel: ObservableObject {
         filter: Filter,
         colored: Set<String>,
         favorites: Set<String> = [],
+        names: [String: String] = [:],
         now: Date
     ) -> [ClaudeTranscriptSummary] {
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if searching { return sessions.filter { matches($0, query: query) } }
+        if searching { return sessions.filter { matches($0, query: query, name: names[$0.id]) } }
 
         switch filter {
         case .all:
@@ -194,10 +206,11 @@ final class ClaudeSessionsViewModel: ObservableObject {
     /// Matches on everything a row displays. Searching for "emote" has to find
     /// `undadasun-emote-sun-upgrade`, and searching for a phrase he remembers typing has to find
     /// the conversation he typed it in.
-    nonisolated static func matches(_ session: ClaudeTranscriptSummary, query: String) -> Bool {
+    nonisolated static func matches(_ session: ClaudeTranscriptSummary, query: String, name: String? = nil) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return true }
         let haystack = [
+            name ?? "",
             session.title,
             session.lastPrompt ?? "",
             session.lastAssistantText ?? "",

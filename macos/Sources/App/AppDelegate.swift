@@ -245,6 +245,9 @@ class AppDelegate: NSObject,
         // Custom fork: keep the list of open Claude tabs on disk, for "Restore Claude Tabs" (⌘⇧R).
         ClaudeTabSnapshot.shared.start()
 
+        // Custom fork: the two lines at the left of the terminal (last tabs). See `TabLines`.
+        TabLines.shared.start()
+
         // Custom fork: index every conversation Claude Code still has on disk. The registry above
         // only knows the ones it watched live; this reads the store itself, which is the only place
         // a session that died in a shutdown still exists. Indexed in the background at launch so
@@ -446,6 +449,7 @@ class AppDelegate: NSObject,
         // have nothing to bring back.
         ClaudeTabSnapshot.shared.refreshNow()
         ClaudeTabSnapshot.shared.freeze()
+        TabUseStore.shared.save()
 
         // Custom fork (Slice 7): last chance to record what is running in each tab, and the point
         // at which tab titles are at their most descriptive. Must run BEFORE the flush below.
@@ -1091,10 +1095,10 @@ class AppDelegate: NSObject,
         ClaudeTabSnapshot.shared.restoreAll()
     }
 
-    /// Custom fork: the vertical tab list on the left, ⌘⇧E. Off gives the native tab bar back.
+    /// Custom fork: the tabs on the left (⌘⇧E), or back in the banner at the top.
     /// See `TabSidebar`.
     @IBAction func toggleVerticalTabs(_ sender: Any?) {
-        TabSidebar.isEnabled.toggle()
+        TabSidebar.style = TabSidebar.style == .banner ? .sidebar : .banner
     }
 
     /// Custom fork: open every starred Claude conversation, each in its own tab, resumed and past
@@ -1407,7 +1411,7 @@ extension AppDelegate: NSMenuItemValidation {
             return NSApp.keyWindow is TerminalWindow
 
         case #selector(toggleVerticalTabs(_:)):
-            item.state = TabSidebar.isEnabled ? .on : .off
+            item.state = TabSidebar.style == .sidebar ? .on : .off
             return true
 
         case #selector(restoreClaudeTabs(_:)):

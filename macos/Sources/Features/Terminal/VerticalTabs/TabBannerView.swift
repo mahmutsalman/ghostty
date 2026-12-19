@@ -1,0 +1,163 @@
+import AppKit
+import SwiftUI
+
+/// Custom fork: all tabs in a banner at the top, in one or two rows (his ask 2026-12-19). Same list and same actions as
+/// the sidebar, see `TabSidebar`; where each chip goes is decided by `TabBannerLayout`.
+struct TabBannerView: View {
+    @ObservedObject var model: TabSidebarModel
+
+    private static let leading: CGFloat = 72, trailing: CGFloat = 36
+    /// What is left for the tabs beside the buttons.
+    static func room(in width: CGFloat) -> CGFloat { width - leading - trailing }
+
+    var body: some View {
+        GeometryReader { geo in
+            let layout = TabBannerLayout(count: model.chips.count, available: Self.room(in: geo.size.width))
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: TabBannerLayout.gap) {
+                    HStack(spacing: 4) {
+                        bringBack
+                        focus
+                    }
+                    .frame(height: TabBannerLayout.rowHeight)
+                    // More than two rows: without this, tabs below the second row just look gone.
+                    if layout.rows > TabBannerLayout.visibleRows {
+                        let more = model.chips.count - layout.perRow * TabBannerLayout.visibleRows
+                        Text("+\(more) ↕").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            .frame(height: TabBannerLayout.rowHeight)
+                            .help("\(more) more tabs: scroll the tabs up or down")
+                    }
+                }
+                .frame(width: Self.leading - 8)
+                .padding(.horizontal, 4)
+
+                ScrollViewReader { scroll in
+                    ScrollView(.vertical, showsIndicators: layout.rows > TabBannerLayout.visibleRows) {
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                            ForEach(Array(model.chips.enumerated()), id: \.element.id) { i, row in
+                                let f = layout.frame(i)
+                                TabChipView(row: row, model: model)
+                                    .frame(width: f.width, height: f.height)
+                                    .id(row.id)
+                                    .offset(x: f.minX, y: f.minY)
+                            }
+                            // `.offset` does not move what scrollTo aims at, so each ROW has an anchor of its own.
+                            VStack(spacing: TabBannerLayout.gap) {
+                                ForEach(0..<layout.rows, id: \.self) { r in
+                                    Color.clear.frame(height: TabBannerLayout.rowHeight).id("row\(r)")
+                                }
+                            }
+                            .allowsHitTesting(false)
+                        }
+                        .frame(height: layout.contentHeight)
+                    }
+                    .scrollDisabled(layout.rows <= TabBannerLayout.visibleRows)
+                    .onAppear { keepInView(scroll, layout) }
+                    .onChange(of: model.chips.firstIndex(where: \.isSelected)) { _ in keepInView(scroll, layout) }
+                }
+
+                Button(action: model.newTab) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .medium))
+                        .frame(width: 26, height: TabBannerLayout.rowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                .padding(.horizontal, 5)
+                .help("New Tab")
+                .contextMenu { TabStyleMenu() }
+            }
+            .padding(.vertical, TabBannerLayout.padding)
+        }
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.92).contextMenu { TabStyleMenu() })
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1) }
+        .clipped()
+    }
+
+    private func keepInView(_ scroll: ScrollViewProxy, _ layout: TabBannerLayout) {
+        guard layout.rows > TabBannerLayout.visibleRows, let i = model.chips.firstIndex(where: \.isSelected) else { return }
+        scroll.scrollTo("row\(i / layout.perRow)")
+    }
+
+    private var bringBack: some View {
+        Button { if model.restorable > 0 { model.bringLastTabs() } else { NSSound.beep() } } label: {
+            HStack(spacing: 2) {
+                Image(systemName: "arrow.counterclockwise")
+                if model.restorable > 0 { Text("\(model.restorable)") }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(model.restorable == 0 ? Color.secondary : Color.white)
+        .background(RoundedRectangle(cornerRadius: 6).fill(model.restorable == 0 ? Color.primary.opacity(0.06) : Color.accentColor))
+        .help(model.restorable == 0 ? "Bring My Last Tabs (⌘⇧R): every tab is open. Tabs save by themselves every 5 seconds."
+                                    : "Bring My Last Tabs (⌘⇧R)\n" + model.restorableTooltip)
+        .contextMenu { BringLastTabsMenu(model: model) }
+    }
+
+    private var focus: some View {
+        let on = model.focusOn
+        return Button { model.setFocusOn(!on) } label: {
+            HStack(spacing: 2) {
+                Image(systemName: on ? "scope" : "circle.dashed")
+                if on && model.hiddenByFocus > 0 { Text("\(model.hiddenByFocus)") }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? Color.white : Color.secondary)
+        .background(RoundedRectangle(cornerRadius: 6).fill(on ? Color.orange.opacity(0.85) : Color.primary.opacity(0.06)))
+        .help(on ? "Focus is ON: only your 🎯 tabs are shown (\(model.hiddenByFocus) hidden, still open). Click to show all."
+                 : "Focus: show only your \(model.focusCount) 🎯 tabs. Right-click a tab → Add to Focus.")
+        .contextMenu { Button("Clear Focus List", action: model.clearFocus) }
+    }
+}
+
+private struct TabChipView: View {
+    let row: TabSidebarRow
+    let model: TabSidebarModel
+    @State private var hovering = false
+
+    var body: some View {
+        let tint = Color(nsColor: row.color.displayColor ?? .clear)
+        HStack(spacing: 4) {
+            if row.color != .none { RoundedRectangle(cornerRadius: 1.5).fill(tint).frame(width: 3, height: 14) }
+            if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
+            if row.focused { Text("🎯").font(.system(size: 8)) }
+            Text(row.title)
+                .font(.system(size: 11.5, weight: row.isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if hovering {
+                Button { model.close(row.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        .frame(width: 15, height: 15)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Close Tab")
+            } else if let shortcut = row.shortcut {
+                Text(shortcut).font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 6).fill(
+                row.isSelected ? Color.primary.opacity(0.20)
+                    : row.color == .none ? Color.primary.opacity(hovering ? 0.12 : 0.05)
+                    : tint.opacity(hovering ? 0.34 : 0.20)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(row.isSelected ? 0.45 : 0), lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { model.select(row.id) }
+        .onHover { hovering = $0 }
+        .help(row.note.map { "\(row.title)\n\($0)" } ?? row.title)
+        .contextMenu { TabRowMenu(row: row, model: model) }
+    }
+}

@@ -1288,6 +1288,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Remember our last main
         Self.lastMain = self
 
+        // Custom fork: any way of getting to a tab counts as using it. See `TabUseStore`.
+        if let tab = window as? TerminalWindow { TabUseStore.shared.arrived(tab, chosen: false) }
+
         // Custom fork: the vertical tab list marks the selected tab.
         TabSidebar.setNeedsRefresh()
     }

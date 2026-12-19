@@ -1,6 +1,6 @@
 # Status — Ghostty Kinesin (custom fork)
 
-**Last updated**: 2026-12-16
+**Last updated**: 2026-12-19
 **State**: shipped and in daily use. `/Applications/Ghostty Kinesin.app` replaced the official
 Ghostty; it is Mahmut's terminal now.
 
@@ -35,7 +35,7 @@ reopens the Claude session.
 | `⌘⇧C` | Claude Sessions — every conversation on disk, by day, searchable |
 | `⌘⇧↩` | project notes panel |
 | `⌘⇧R` | **Bring My Last Tabs** — rebuild every window and tab that is missing (12-16) |
-| `⌘⇧E` | Vertical Tabs on/off (on by default; off brings the native tab bar back) (12-16) |
+| `⌘⇧E` | tabs at the top (banner, default) ↔ tabs on the left (12-19). Ghostty's own bar: right-click the ＋ |
 | `⌘⇧L` | open favourite Claude sessions |
 
 🔴 Three rules learned the hard way: **shortcuts must be ⌘-based menu items** (Ghostty gives Tab and
@@ -199,3 +199,14 @@ Shipped, installed as build 17471, all pushed to `origin/custom/features`.
   not a change of habit.
 - Watermark opacity slider (`SessionImageOpacity` default, currently 0.15).
 - The 10% project-colour wash now competes with the image; consider dialling to 0.
+
+## 2026-12-19 — Tab banner + WindowDeck's two lines, for tabs
+
+Details, traps and how it was tested: `docs/handoff/2026-12-19-tab-banner-and-lines.md`.
+
+- **Banner** (`VerticalTabs/TabBannerView`, `TabBannerLayout`): ⭐ first, then colours, then plain; 1 or 2 rows, then it
+  scrolls. All chips have ONE width, so Claude's changing titles never resize the terminals.
+- **Lines** (`TabLines/`): 14 pt strip left of the terminal. Grey = hover card (Recent / Most used / ⭐). Blue half = last
+  two tabs, orange half = last three. Rules in `TabRecency` (pure), state on disk in `tab-use.json`.
+- 🔴 One `LineTouch` and one timer for the whole app (`TabLines.shared`). Per-tab state switches for ever.
+- 🔴 A test copy MUST run with `KINESIN_DATA=<scratch>` (`KinesinFiles`), or it overwrites his real tabs.

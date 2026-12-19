@@ -22,13 +22,35 @@ enum TabSidebar {
     static let enabledKey = "VerticalTabsEnabled"
     static let width: CGFloat = 230
 
-    /// On by default: it is what he asked for.
-    static var isEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    /// Where the tabs are listed. The banner at the top is his choice of 2026-12-19 ("bring a top banner showing
+    /// all of our tabs"); ⌘⇧E swaps it with the list on the left.
+    enum Style: String { case banner, sidebar, native }
+    static let styleKey = "TabListStyle"
+
+    static var style: Style {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: styleKey), let style = Style(rawValue: raw) { return style }
+            // He had turned the sidebar off before the banner existed: leave him Ghostty's own bar.
+            return UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true ? .banner : .native
+        }
         set {
-            UserDefaults.standard.set(newValue, forKey: enabledKey)
+            UserDefaults.standard.set(newValue.rawValue, forKey: styleKey)
             setNeedsRefresh()
         }
+    }
+
+    /// One of our own lists is shown, so the native tab bar is hidden.
+    static var isEnabled: Bool { style != .native }
+
+    /// Bring a tab to the front because he touched or clicked it. The terminal in it gets the keyboard.
+    @MainActor
+    static func show(_ tab: TerminalWindow) {
+        tab.tabGroup?.selectedWindow = tab
+        tab.makeKeyAndOrderFront(nil)
+        if let surface = (tab.windowController as? BaseTerminalController)?.focusedSurface, tab.firstResponder !== surface {
+            tab.makeFirstResponder(surface)
+        }
+        TabUseStore.shared.arrived(tab, chosen: true)
     }
 
     static let refreshNotification = Notification.Name("com.ghostty.custom.tabSidebarRefresh")
@@ -53,6 +75,8 @@ struct TabSidebarRow: Equatable, Identifiable {
     var note: String? = nil
     /// In his Focus list (🎯).
     var focused: Bool = false
+    /// When he starred it (⭐), else nil.
+    var starred: Date? = nil
 }
 
 enum TabSidebarFocus {
@@ -92,6 +116,8 @@ enum TabSidebarGrouping {
 @MainActor
 final class TabSidebarModel: ObservableObject {
     @Published private(set) var sections: [TabSidebarSection] = []
+    /// The same tabs for the banner: ⭐ first, then by colour, then plain.
+    @Published private(set) var chips: [TabSidebarRow] = []
     @Published private(set) var restorable: Int = 0
     /// 🎯 tabs hidden by Focus right now, and how many are in the focus list (for the switch's label)
     @Published private(set) var hiddenByFocus: Int = 0
@@ -104,6 +130,8 @@ final class TabSidebarModel: ObservableObject {
     }
 
     weak var window: TerminalWindow?
+    /// The number of tabs shown changed: the banner may need another row.
+    var onCountChange: () -> Void = {}
     private var windowsByID: [ObjectIdentifier: TerminalWindow] = [:]
     private var observer: NSObjectProtocol?
     private var timer: Timer?
@@ -144,7 +172,7 @@ final class TabSidebarModel: ObservableObject {
 
         let store = ClaudeSessionNames.shared
         let all = group.enumerated().map { index, tab in
-            let key = Self.key(of: tab)
+            let key = TabUseStore.shared.currentKey(of: tab)
             return TabSidebarRow(
                 id: ObjectIdentifier(tab),
                 title: Self.title(of: tab),
@@ -153,7 +181,8 @@ final class TabSidebarModel: ObservableObject {
                 isSelected: tab === selected,
                 index: index,
                 note: store.descriptions[key],
-                focused: store.focus.contains(key))
+                focused: store.focus.contains(key),
+                starred: TabUseStore.shared.starredAt(key))
         }
         let rows = TabSidebarFocus.visibleRows(all, focusOn: store.focusOn)
         if all.count - rows.count != hiddenByFocus { hiddenByFocus = all.count - rows.count }
@@ -161,6 +190,14 @@ final class TabSidebarModel: ObservableObject {
         if fc != focusCount { focusCount = fc }
         let next = TabSidebarGrouping.sections(rows)
         if next != sections { sections = next }
+        let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let order = TabBannerLayout.order(rows.map { (id: $0.id, starred: $0.starred, color: $0.color.rawValue, index: $0.index) })
+        let nextChips = order.compactMap { byID[$0] }
+        if nextChips != chips {
+            let resized = nextChips.count != chips.count
+            chips = nextChips
+            if resized { onCountChange() }
+        }
 
         let count = ClaudeTabSnapshot.shared.restorableCount
         if count != restorable { restorable = count }
@@ -184,8 +221,11 @@ final class TabSidebarModel: ObservableObject {
     }
 
     /// What descriptions and Focus are keyed by: the conversation (tab running claude) or the tab itself.
-    private static func key(of window: TerminalWindow) -> String {
-        ClaudeSessionRegistry.shared.runningEntry(in: window)?.sessionID ?? ClaudeTabSnapshot.tabKey(of: window)
+    private static func key(of window: TerminalWindow) -> String { TabUseStore.key(of: window) }
+
+    func toggleStar(_ id: ObjectIdentifier) {
+        guard let tab = windowsByID[id] else { return }
+        TabUseStore.shared.toggleStar(Self.key(of: tab))
     }
 
     func describe(_ id: ObjectIdentifier) {
@@ -217,7 +257,7 @@ final class TabSidebarModel: ObservableObject {
     func setFocusOn(_ on: Bool) { ClaudeSessionNames.shared.setFocusOn(on) }
     func clearFocus() { ClaudeSessionNames.shared.setFocus([]) }
 
-    private static func title(of window: TerminalWindow) -> String {
+    static func title(of window: TerminalWindow) -> String {
         // His own name for the conversation in this tab (Rename…, shared with ⌘⇧C) wins over Claude's title.
         if let id = ClaudeSessionRegistry.shared.runningEntry(in: window)?.sessionID,
            let name = ClaudeSessionNames.shared.name(id) { return name }
@@ -230,8 +270,7 @@ final class TabSidebarModel: ObservableObject {
 
     func select(_ id: ObjectIdentifier) {
         guard let tab = windowsByID[id] else { return }
-        tab.tabGroup?.selectedWindow = tab
-        tab.makeKeyAndOrderFront(nil)
+        TabSidebar.show(tab)
     }
 
     /// The normal close path, so "a process is still running" still asks first.

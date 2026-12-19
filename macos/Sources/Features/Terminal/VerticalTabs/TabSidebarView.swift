@@ -104,16 +104,7 @@ struct TabSidebarView: View {
         )
         .help(model.restorable == 0 ? "Nothing to bring back: every tab is open. Tabs save by themselves every 5 seconds." : model.restorableTooltip)
         .contextMenu {
-            Text(model.autosaveLine)
-            Button("📌 Save These Tabs Now", action: model.saveTabsNow)
-            Divider()
-            Button("Bring Back Into One Window", action: model.bringLastTabs)
-            let windows = ClaudeTabSnapshot.shared.restorableWindowCount
-            if windows > 1 {
-                Button("Bring Back as \(windows) Windows", action: model.bringLastTabsAsWindows)
-            }
-            Divider()
-            Button("Forget Last Tabs", action: model.forgetLastTabs)
+            BringLastTabsMenu(model: model)
         }
         .overlay(alignment: .trailing) {
             // The reset he asked for (2026-12-16): one click, and the offer is gone.
@@ -206,6 +197,7 @@ private struct TabSidebarRowView: View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
+                    if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
                     if row.focused { Text("🎯").font(.system(size: 9)) }
                     Text(row.title)
                         .font(.system(size: 12, weight: row.isSelected ? .semibold : .regular))
@@ -246,15 +238,53 @@ private struct TabSidebarRowView: View {
         .onHover { hovering = $0 }
         .help(row.note.map { "\(row.title)\n\($0)" } ?? row.title)
         .contextMenu {
-            Button("Rename Tab…") { model.rename(row.id) }
-            Button("Describe Tab…") { model.describe(row.id) }
-            Button(row.focused ? "Remove from Focus" : "🎯 Add to Focus") { model.toggleFocus(row.id) }
-            Divider()
-            // 🎨 the colours themselves: an AppKit palette (SwiftUI menus strip icon colours, 12-16)
-            Button("Tab Colour…") { model.showColorPalette(row.id) }
-            Button("Move Tab to New Window") { model.moveToNewWindow(row.id) }
-            Divider()
-            Button("Close Tab") { model.close(row.id) }
+            TabRowMenu(row: row, model: model)
         }
+    }
+}
+
+/// Right-click on a tab, in the sidebar and in the banner.
+struct TabRowMenu: View {
+    let row: TabSidebarRow
+    let model: TabSidebarModel
+
+    @ViewBuilder var body: some View {
+        Button("Rename Tab…") { model.rename(row.id) }
+        Button("Describe Tab…") { model.describe(row.id) }
+        Button(row.starred != nil ? "Remove from Favourites" : "⭐ Add to Favourites") { model.toggleStar(row.id) }
+        Button(row.focused ? "Remove from Focus" : "🎯 Add to Focus") { model.toggleFocus(row.id) }
+        Divider()
+        // 🎨 the colours themselves: an AppKit palette (SwiftUI menus strip icon colours, 12-16)
+        Button("Tab Colour…") { model.showColorPalette(row.id) }
+        Button("Move Tab to New Window") { model.moveToNewWindow(row.id) }
+        Divider()
+        Button("Close Tab") { model.close(row.id) }
+    }
+}
+
+/// Right-click on Bring My Last Tabs, in the sidebar and in the banner.
+struct BringLastTabsMenu: View {
+    let model: TabSidebarModel
+
+    @ViewBuilder var body: some View {
+        Text(model.autosaveLine)
+        Button("📌 Save These Tabs Now", action: model.saveTabsNow)
+        Divider()
+        Button("Bring Back Into One Window", action: model.bringLastTabs)
+        let windows = ClaudeTabSnapshot.shared.restorableWindowCount
+        if windows > 1 {
+            Button("Bring Back as \(windows) Windows", action: model.bringLastTabsAsWindows)
+        }
+        Divider()
+        Button("Forget Last Tabs", action: model.forgetLastTabs)
+    }
+}
+
+/// Where the tabs are listed: right-click on an empty place of the banner or on its ＋.
+struct TabStyleMenu: View {
+    @ViewBuilder var body: some View {
+        Button("Tabs at the Top") { TabSidebar.style = .banner }
+        Button("Tabs on the Left (⌘⇧E)") { TabSidebar.style = .sidebar }
+        Button("Ghostty's Own Tab Bar") { TabSidebar.style = .native }
     }
 }

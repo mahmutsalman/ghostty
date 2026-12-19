@@ -226,3 +226,4 @@ headline the auto-answer looked for ("Accessing workspace:"), and nothing said s
 - One conversation saved in two tabs comes back in ONE tab.
 - A test copy (`KINESIN_DATA`) reads `tab-sessions.json` from its own folder. Tested with a stand-in `claude`, and the real 2.1.353
   trust question with its own `CLAUDE_CONFIG_DIR`.
+- **Active tab** (`ActiveTabLook`): the only solid one, full colour (white without a colour) with a ring; banner and sidebar.

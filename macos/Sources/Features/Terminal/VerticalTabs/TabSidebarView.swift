@@ -194,21 +194,22 @@ private struct TabSidebarRowView: View {
 
     var body: some View {
         let tint = Color(nsColor: row.color.displayColor ?? .clear)
+        let active = ActiveTabLook(row.color)
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
+                    if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(row.isSelected ? active.text : .yellow) }
                     if row.focused { Text("🎯").font(.system(size: 9)) }
                     TabResumeMark(phase: row.resuming)
                     Text(row.title)
-                        .font(.system(size: 12, weight: row.isSelected ? .semibold : .regular))
+                        .font(.system(size: 12, weight: row.isSelected ? .bold : .regular))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 if let note = row.note {
                     Text(note)
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(row.isSelected ? active.text.opacity(0.75) : .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -223,17 +224,19 @@ private struct TabSidebarRowView: View {
                 .buttonStyle(.plain)
                 .help("Close Tab")
             } else if let shortcut = row.shortcut {
-                Text(shortcut).font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(shortcut).font(.system(size: 10)).foregroundStyle(row.isSelected ? active.text.opacity(0.7) : .secondary)
             }
         }
+        .foregroundStyle(row.isSelected ? active.text : .primary)
         .padding(.horizontal, 8)
         .frame(minHeight: 26)
         .background(
             RoundedRectangle(cornerRadius: 6).fill(
-                row.isSelected ? Color.primary.opacity(0.16)
+                row.isSelected ? active.fill
                     : hovering ? Color.primary.opacity(0.07)
                     : (row.color == .none ? Color.clear : tint.opacity(0.10)))
         )
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(row.isSelected ? 1 : 0), lineWidth: 2))
         .contentShape(Rectangle())
         .onTapGesture { model.select(row.id) }
         .onHover { hovering = $0 }
@@ -241,6 +244,26 @@ private struct TabSidebarRowView: View {
         .contextMenu {
             TabRowMenu(row: row, model: model)
         }
+    }
+}
+
+/// The tab he is in (his ask 2026-12-19: "sometimes I don't understand which tab I am in"): the only SOLID one, in its own
+/// colour at full strength, white (black in light mode) when it has none, with a ring that no other tab has.
+struct ActiveTabLook {
+    let fill: Color
+    let text: Color
+
+    init(_ color: TerminalTabColor) {
+        guard let solid = color.displayColor?.usingColorSpace(.sRGB) else {
+            fill = .primary
+            text = Color(nsColor: .windowBackgroundColor)
+            return
+        }
+        fill = Color(nsColor: solid)
+        // Black or white, whichever reads better on it (WCAG relative luminance).
+        func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let light = 0.2126 * linear(solid.redComponent) + 0.7152 * linear(solid.greenComponent) + 0.0722 * linear(solid.blueComponent)
+        text = light > 0.179 ? .black : .white
     }
 }
 

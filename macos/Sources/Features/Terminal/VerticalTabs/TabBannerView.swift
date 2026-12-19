@@ -126,13 +126,14 @@ private struct TabChipView: View {
 
     var body: some View {
         let tint = Color(nsColor: row.color.displayColor ?? .clear)
+        let active = ActiveTabLook(row.color)
         HStack(spacing: 4) {
-            if row.color != .none { RoundedRectangle(cornerRadius: 1.5).fill(tint).frame(width: 3, height: 14) }
-            if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
+            if row.color != .none, !row.isSelected { RoundedRectangle(cornerRadius: 1.5).fill(tint).frame(width: 3, height: 14) }
+            if row.starred != nil { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(row.isSelected ? active.text : .yellow) }
             if row.focused { Text("🎯").font(.system(size: 8)) }
             TabResumeMark(phase: row.resuming)
             Text(row.title)
-                .font(.system(size: 11.5, weight: row.isSelected ? .semibold : .regular))
+                .font(.system(size: 11.5, weight: row.isSelected ? .bold : .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
@@ -145,17 +146,19 @@ private struct TabChipView: View {
                 .buttonStyle(.plain)
                 .help("Close Tab")
             } else if let shortcut = row.shortcut {
-                Text(shortcut).font(.system(size: 9)).foregroundStyle(.secondary)
+                Text(shortcut).font(.system(size: 9, weight: row.isSelected ? .bold : .regular))
+                    .foregroundStyle(row.isSelected ? active.text.opacity(0.7) : .secondary)
             }
         }
+        .foregroundStyle(row.isSelected ? active.text : .primary)
         .padding(.horizontal, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 6).fill(
-                row.isSelected ? Color.primary.opacity(0.20)
+                row.isSelected ? active.fill
                     : row.color == .none ? Color.primary.opacity(hovering ? 0.12 : 0.05)
                     : tint.opacity(hovering ? 0.34 : 0.20)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(row.isSelected ? 0.45 : 0), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(row.isSelected ? 1 : 0), lineWidth: 2))
         .contentShape(Rectangle())
         .onTapGesture { model.select(row.id) }
         .onHover { hovering = $0 }

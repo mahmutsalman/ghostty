@@ -25,8 +25,8 @@ AX by process id. Pure rules ran in a scratch Swift package: `xcodebuild test` h
 
 ## Not tested
 - A real `claude` tab in the copy (never started there): star/colour by conversation, and reopening a closed ⭐ from the card.
-- A second screen.
 
-## Open, in WindowDeck (not here)
-With "show only" on and two windows of one app chosen, opening a tab in the second window brings the first one forward (3 of 3).
-`reconcileCovers` → REPAIR → `apply(raise: chosen)` raises every chosen window, the old one last.
+## With WindowDeck ("show only" on)
+WindowDeck raised the old tab again about once in 40 switches: it compared an older window list with the live order.
+Fixed in WindowDeck (commit "Never undo a tab switch"); it works only once that version is INSTALLED.
+To check afterwards: two windows of one app, a new tab in the second one brought the first one forward (3 of 3).

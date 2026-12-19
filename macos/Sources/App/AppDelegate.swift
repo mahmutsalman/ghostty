@@ -450,6 +450,8 @@ class AppDelegate: NSObject,
         ClaudeTabSnapshot.shared.refreshNow()
         ClaudeTabSnapshot.shared.freeze()
         TabUseStore.shared.save()
+        TabMemoVoice.shared.stopRecording()
+        TabMemoStore.shared.flush()
 
         // Custom fork (Slice 7): last chance to record what is running in each tab, and the point
         // at which tab titles are at their most descriptive. Must run BEFORE the flush below.
@@ -1101,6 +1103,13 @@ class AppDelegate: NSObject,
         TabSidebar.style = TabSidebar.style == .banner ? .sidebar : .banner
     }
 
+    /// Custom fork: the notes, pictures and voice of every tab, on its right, ⌘⇧N. See `TabMemo`.
+    @IBAction func toggleTabNotes(_ sender: Any?) {
+        TabMemoPanel.isOpen.toggle()
+        // Hidden with the cursor still in it, his next keys would go nowhere he can see.
+        if !TabMemoPanel.isOpen { TabMemoPanel.focusTerminal(of: NSApp.keyWindow) }
+    }
+
     /// Custom fork: open every starred Claude conversation, each in its own tab, resumed and past
     /// the trust prompt, ⌘⇧L. See `ClaudeFavorites`.
     @IBAction func openFavoriteClaudeSessions(_ sender: Any?) {
@@ -1409,6 +1418,10 @@ extension AppDelegate: NSMenuItemValidation {
             // Float on top items only active if the key window is a primary
             // terminal window (not quick terminal).
             return NSApp.keyWindow is TerminalWindow
+
+        case #selector(toggleTabNotes(_:)):
+            item.state = TabMemoPanel.isOpen ? .on : .off
+            return true
 
         case #selector(toggleVerticalTabs(_:)):
             item.state = TabSidebar.style == .sidebar ? .on : .off

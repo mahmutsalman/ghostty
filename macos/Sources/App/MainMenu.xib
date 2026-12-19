@@ -395,6 +395,12 @@
                                     <action selector="toggleVerticalTabs:" target="bbz-4X-AYv" id="vTb-Ac-Vt2"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Tab Notes" keyEquivalent="N" id="tNo-Pn-Nt1">
+                                <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
+                                <connections>
+                                    <action selector="toggleTabNotes:" target="bbz-4X-AYv" id="tNo-Ac-Nt2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Open Favourite Claude Sessions" keyEquivalent="L" id="oFC-Mn-Fv1">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES" shift="YES"/>
                                 <connections>

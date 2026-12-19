@@ -24,6 +24,14 @@ merges it into the selected tab. Nothing is ever deleted (ADR-0004).
 so TCC grants survive every rebuild. `ghost-update` installs; `ghost-ship` installs, restarts and
 reopens the Claude session.
 
+**Tab notes (12-19).** A panel on the right of every tab. One folder per Claude conversation in
+`~/Library/Application Support/Ghostty/TabNotes/`, with `card.json`, pictures and recordings; the card itself names its
+conversations, so there is no index to lose. Rules in `TabMemo.swift`. Removing only hides, files stay. Separate from the
+per-project notes on `⌘⇧↩`.
+
+**Own tab order (12-19).** Drag a tab in the banner. Only our list, `⌘1`–`⌘9` and next/previous follow it
+(`tab-order.json`); the windows never move. Right-click → Sort goes back to ⭐ and colours.
+
 ## Shortcuts (all verified live, not assumed)
 
 | | |
@@ -37,6 +45,7 @@ reopens the Claude session.
 | `⌘⇧R` | **Bring My Last Tabs** — rebuild every window and tab that is missing (12-16) |
 | `⌘⇧E` | tabs at the top (banner, default) ↔ tabs on the left (12-19). Ghostty's own bar: right-click the ＋ |
 | `⌘⇧L` | open favourite Claude sessions |
+| `⌘⇧N` | this tab's notes, pictures and voice on the right, shown or hidden for all tabs (12-19) |
 
 🔴 Three rules learned the hard way: **shortcuts must be ⌘-based menu items** (Ghostty gives Tab and
 arrows to the terminal surface before any window handler sees them — ⌥Tab was built, never fired,

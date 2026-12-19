@@ -49,6 +49,7 @@ class TerminalViewContainer: NSView {
         // width instead of the terminal losing columns.
         let sidebar: CGFloat = sidebarHost == nil ? 0
             : (TabSidebar.style == .sidebar ? TabSidebar.width : 0) + TabLinesGeometry.stripWidth
+            + (memoWidth?.constant ?? 0)
         let banner: CGFloat = bannerHeight?.constant ?? 0
         if let initialContentSize,
            hostingSize.width < initialContentSize.width || hostingSize.height < initialContentSize.height {
@@ -62,11 +63,12 @@ class TerminalViewContainer: NSView {
         terminalView.translatesAutoresizingMaskIntoConstraints = false
         terminalLeading = terminalView.leadingAnchor.constraint(equalTo: leadingAnchor)
         terminalTop = terminalView.topAnchor.constraint(equalTo: topAnchor)
+        terminalTrailing = terminalView.trailingAnchor.constraint(equalTo: trailingAnchor)
         NSLayoutConstraint.activate([
             terminalTop,
             terminalLeading,
             terminalView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            terminalView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            terminalTrailing,
         ])
     }
 
@@ -74,6 +76,9 @@ class TerminalViewContainer: NSView {
 
     private var terminalLeading: NSLayoutConstraint!
     private var terminalTop: NSLayoutConstraint!
+    private var terminalTrailing: NSLayoutConstraint!
+    /// This tab's notes, on the right. See `TabMemo`.
+    private var memoWidth: NSLayoutConstraint?
     private var bannerHost: NSView?
     private var bannerHeight: NSLayoutConstraint?
     /// The strip with the two lines, between the sidebar and the terminal. See `TabLines`.
@@ -100,6 +105,15 @@ class TerminalViewContainer: NSView {
         lines.translatesAutoresizingMaskIntoConstraints = false
         addSubview(lines)
 
+        let memo = TabMemoHost(model: TabMemoModel(window: window))
+        memo.translatesAutoresizingMaskIntoConstraints = false
+        memo.sizingOptions = []
+        addSubview(memo)
+        let notes = memo.widthAnchor.constraint(equalToConstant: TabMemoPanel.isOpen ? TabMemoPanel.openWidth : TabMemoPanel.stripWidth)
+        memoWidth = notes
+        terminalTrailing.isActive = false
+        terminalTrailing = terminalView.trailingAnchor.constraint(equalTo: memo.leadingAnchor)
+
         terminalLeading.isActive = false
         terminalTop.isActive = false
         let width = host.widthAnchor.constraint(equalToConstant: 0)
@@ -121,6 +135,11 @@ class TerminalViewContainer: NSView {
             host.leadingAnchor.constraint(equalTo: leadingAnchor),
             width,
             terminalLeading,
+            memo.topAnchor.constraint(equalTo: banner.bottomAnchor),
+            memo.bottomAnchor.constraint(equalTo: bottomAnchor),
+            memo.trailingAnchor.constraint(equalTo: trailingAnchor),
+            notes,
+            terminalTrailing,
         ])
         sidebarHost = host
         sidebarWidth = width
@@ -147,6 +166,7 @@ class TerminalViewContainer: NSView {
         if width.constant != wide { width.constant = wide }
         bannerHost?.isHidden = style != .banner
         syncBannerHeight()
+        syncMemoWidth()
     }
 
     /// One row or two, from the number of tabs and the width of the window. Only a real change touches the layout:
@@ -160,9 +180,16 @@ class TerminalViewContainer: NSView {
         if bannerHeight.constant != wanted { bannerHeight.constant = wanted }
     }
 
+    @MainActor
+    private func syncMemoWidth() {
+        guard let memoWidth, bounds.width > 0 else { return }
+        let wanted = TabMemoPanel.width(in: bounds.width)
+        if memoWidth.constant != wanted { memoWidth.constant = wanted }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if bannerHeight != nil { MainActor.assumeIsolated { syncBannerHeight() } }
+        if bannerHeight != nil { MainActor.assumeIsolated { syncBannerHeight(); syncMemoWidth() } }
     }
 
     override func viewDidMoveToWindow() {

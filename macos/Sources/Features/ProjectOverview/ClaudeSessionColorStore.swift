@@ -23,9 +23,7 @@ final class ClaudeSessionColorStore: ObservableObject {
 
     /// Next to `projects.json`. Hex strings rather than the enum's raw Int, so the file reads with
     /// `cat` and survives the palette being reordered.
-    static let url: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/claude-session-colors.json")
+    static let url: URL = KinesinFiles.file("claude-session-colors.json")
 
     struct Entry: Codable, Equatable {
         var hex: String

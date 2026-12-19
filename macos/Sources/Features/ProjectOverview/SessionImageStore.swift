@@ -96,9 +96,7 @@ final class SessionImageStore {
 
     /// Same directory as `ProjectNoteStore.url` and `StreamColorBridge.bridgeURL`. A fixed path,
     /// not bundle-id derived, so every build of the fork sees the same images.
-    static let rootURL: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/ProjectOverview")
+    static let rootURL: URL = KinesinFiles.file("ProjectOverview")
 
     static var attachmentsURL: URL { rootURL.appendingPathComponent("attachments") }
     static var surfaceConfigURL: URL { rootURL.appendingPathComponent("surface-config") }

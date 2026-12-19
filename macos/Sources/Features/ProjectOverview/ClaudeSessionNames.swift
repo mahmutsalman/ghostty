@@ -16,9 +16,7 @@ final class ClaudeSessionNames: ObservableObject {
         subsystem: Bundle.main.bundleIdentifier!,
         category: String(describing: ClaudeSessionNames.self))
 
-    static let url: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/claude-names.json")
+    static let url: URL = KinesinFiles.file("claude-names.json")
 
     /// session id -> his name for it
     @Published private(set) var names: [String: String] = [:]

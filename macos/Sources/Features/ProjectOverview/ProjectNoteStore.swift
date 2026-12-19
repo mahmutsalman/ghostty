@@ -23,9 +23,7 @@ final class ProjectNoteStore {
         category: String(describing: ProjectNoteStore.self))
 
     /// Same directory as `StreamColorBridge.bridgeURL`.
-    static let url: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/projects.json")
+    static let url: URL = KinesinFiles.file("projects.json")
 
     private static let debounceInterval: TimeInterval = 0.6
 

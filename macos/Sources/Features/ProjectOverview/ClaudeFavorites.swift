@@ -19,9 +19,7 @@ final class ClaudeFavorites: ObservableObject {
         subsystem: Bundle.main.bundleIdentifier!,
         category: String(describing: ClaudeFavorites.self))
 
-    static let url: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/claude-favorites.json")
+    static let url: URL = KinesinFiles.file("claude-favorites.json")
 
     /// session id -> when it was starred. Starred order is the order they open in.
     @Published private(set) var starred: [String: Date] = [:]

@@ -212,9 +212,7 @@ final class ClaudeTabSnapshot {
         category: String(describing: ClaudeTabSnapshot.self))
 
     /// Next to `projects.json` and `claude-session-colors.json`.
-    static let url: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/claude-open-tabs.json")
+    static let url: URL = KinesinFiles.file("claude-open-tabs.json")
 
     private var model = ClaudeTabSnapshotModel()
 

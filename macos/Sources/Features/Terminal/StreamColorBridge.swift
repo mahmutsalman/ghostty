@@ -20,9 +20,7 @@ final class StreamColorBridge {
 
     /// The file the ProjectTwitch daemon writes for Ghostty. MUST match the `GHOSTTY_BRIDGE_FILE`
     /// entry in ProjectTwitch/scripts/twitch_daemon.py.
-    static let bridgeURL: URL = FileManager.default
-        .homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Ghostty/stream-color.json")
+    static let bridgeURL: URL = KinesinFiles.file("stream-color.json")
 
     private var timer: DispatchSourceTimer?
     private var lastTimestamp: String?

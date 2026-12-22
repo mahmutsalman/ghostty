@@ -84,6 +84,16 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
         let liveIDs = Set(live.map(\.sessionID))
         let liveTabKeys = Set(live.map(\.tabKey))
 
+        // 🔴 2026-12-22: a shutdown stopped `claude` in four tabs a moment before it closed them, and each
+        // looked like him typing `/exit`: all four were dropped and came back as empty `~` tabs. He does not
+        // end two conversations in the same few seconds; the system does. Several at once = keep them all.
+        let endedInOpenTabs = tabs.filter { tab in
+            !liveIDs.contains(tab.sessionID) && !liveTabKeys.contains(tab.tabKey)
+                && seenThisLaunch.contains(tab.sessionID) && tab.closedAt == nil
+                && openTabKeys.contains(tab.tabKey)
+        }
+        let severalStoppedAtOnce = endedInOpenTabs.count >= 2
+
         var result: [Tab] = []
         for (index, item) in live.enumerated() {
             result.append(Tab(
@@ -99,9 +109,11 @@ struct ClaudeTabSnapshotModel: Codable, Equatable {
 
             if seenThisLaunch.contains(tab.sessionID) && tab.closedAt == nil {
                 if openTabKeys.contains(tab.tabKey) {
-                    continue                       // `claude` ended, tab still open: not lost
+                    // `claude` ended, tab still open: not lost. Unless several did at once (above).
+                    if !severalStoppedAtOnce { continue }
+                } else {
+                    tab.closedAt = now             // the tab went away with it running
                 }
-                tab.closedAt = now                 // the tab went away with it running
             }
 
             if Self.isForgotten(tab, colored: colored, now: now) { continue }

@@ -244,6 +244,17 @@ class AppDelegate: NSObject,
 
         // Custom fork: keep the list of open Claude tabs on disk, for "Restore Claude Tabs" (⌘⇧R).
         ClaudeTabSnapshot.shared.start()
+        // 🔴 2026-12-22: a shutdown, restart or log out starts stopping programs BEFORE it asks us to quit,
+        // so `applicationWillTerminate` freezes too late. macOS announces it first: save, then stop recording.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                ClaudeTabSnapshot.shared.trace("macOS is shutting down, restarting or logging out: list frozen")
+                ClaudeTabSnapshot.shared.refreshNow()
+                ClaudeTabSnapshot.shared.freeze()
+            }
+        }
 
         // Custom fork: the two lines at the left of the terminal (last tabs). See `TabLines`.
         TabLines.shared.start()

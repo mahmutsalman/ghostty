@@ -106,6 +106,20 @@ struct ClaudeTabSnapshotTests {
         #expect(!model.tabs.map(\.sessionID).contains("b"))
     }
 
+    /// 2026-12-22: a shutdown stopped four at once with their tabs still open; all four were dropped.
+    @Test func severalStoppingAtOnceInOpenTabsIsAShutdownNotAnExit() {
+        var model = Model()
+        model.update(live: [Self.live("a", tab: "1"), Self.live("b", tab: "2"), Self.live("c", tab: "3")],
+                     openTabKeys: ["tab:1", "tab:2", "tab:3"], seenThisLaunch: ["a", "b", "c"], launch: 1, now: Self.t0)
+        model.update(live: [Self.live("a", tab: "1")],
+                     openTabKeys: ["tab:1", "tab:2", "tab:3"], seenThisLaunch: ["a", "b", "c"], launch: 1, now: Self.t0)
+        #expect(model.tabs.map(\.sessionID) == ["a", "b", "c"])
+        // Next launch, nothing running yet: both are offered.
+        var next = model
+        next.update(live: [], openTabKeys: [], seenThisLaunch: [], launch: 2, now: Self.t0.addingTimeInterval(3600))
+        #expect(next.toRestore(running: [], now: Self.t0.addingTimeInterval(3600)).map(\.sessionID) == ["a", "b", "c"])
+    }
+
     @Test func aNewConversationInTheSameTabReplacesTheOld() {
         var model = Self.threeOpen()
         model.update(live: [Self.live("a", tab: "1"), Self.live("b2", tab: "2"), Self.live("c", tab: "3")],
